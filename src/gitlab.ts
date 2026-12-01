@@ -139,6 +139,7 @@ export interface GitLabReader {
   label?: string;
   /** One REST API v4 GET, such as `projects/group%2Fproject/issues/12`, returning the JSON body. */
   get(path: string): Promise<unknown>;
+  getHierarchy?(path: string, iid: number, after?: string): Promise<unknown>;
 }
 
 export class GitLabReadError extends Error {
@@ -207,12 +208,7 @@ function api(item: GitLabItem, suffix = ""): string {
   return `projects/${encodeURIComponent(item.path)}/${route}/${item.iid}${suffix}`;
 }
 
-/**
- * The item a payload's `web_url` names, when it is on `host`. Issues from an external tracker,
- * which `closes_issues` can return, have no `web_url`.
- */
-function linked(value: unknown, host: string): GitLabItem | undefined {
-  const url = object(value).web_url;
+function linked(url: unknown, host: string): GitLabItem | undefined {
   const parsed = typeof url === "string" ? parseGitLabUrl(url) : undefined;
   if (!parsed || parsed.host !== host) return undefined;
   const { host: _, ...item } = parsed;
@@ -259,6 +255,54 @@ async function list(
   return { items, coverage: { source, pages: MAX_PAGES, complete: false, reason: "page-limit" } };
 }
 
+type HierarchyEdge = { target: GitLabItem; direction: "incoming" | "outgoing" };
+
+function hierarchyTarget(value: unknown, host: string): GitLabItem {
+  const target = linked(object(value).webUrl, host);
+  if (target?.kind !== "issue") throw new GitLabReadError("INVALID_PAYLOAD");
+  return target;
+}
+
+async function readHierarchy(
+  reader: GitLabReader,
+  item: GitLabItem,
+  host: string,
+): Promise<{ edges: HierarchyEdge[]; coverage?: ReadCoverage }> {
+  const edges: HierarchyEdge[] = [];
+  const incomplete = (pages: number, reason: "read-failed" | "page-limit") => ({
+    edges,
+    coverage: { source: "work item hierarchy", pages, complete: false, reason },
+  });
+  if (!reader.getHierarchy) return incomplete(0, "read-failed");
+  let after: string | undefined;
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    try {
+      const body = object(await reader.getHierarchy(item.path, item.iid, after));
+      if (body.errors !== undefined && array(body.errors).length)
+        throw new GitLabReadError("INVALID_PAYLOAD");
+      const project = object(object(body.data).project);
+      const nodes = array(object(project.workItems).nodes);
+      const widget = array(object(nodes[0]).widgets)
+        .map(object)
+        .find((value) => value.__typename === "WorkItemWidgetHierarchy");
+      if (!widget) throw new GitLabReadError("INVALID_PAYLOAD");
+      if (page === 1 && widget.parent !== null)
+        edges.push({ target: hierarchyTarget(widget.parent, host), direction: "incoming" });
+      const children = object(widget.children);
+      for (const child of array(children.nodes))
+        edges.push({ target: hierarchyTarget(child, host), direction: "outgoing" });
+      const info = object(children.pageInfo);
+      if (info.hasNextPage === false) return { edges };
+      if (info.hasNextPage !== true || info.endCursor === after)
+        throw new GitLabReadError("INVALID_PAYLOAD");
+      after = text(info.endCursor);
+    } catch {
+      return incomplete(page, "read-failed");
+    }
+  }
+  return incomplete(MAX_PAGES, "page-limit");
+}
+
 /** `is_blocked_by` is the far end of a `blocks` link, so both ends share one native relation. */
 const LINK_RELATIONS: Record<
   string,
@@ -301,7 +345,7 @@ async function readItem(
   const self: GitLabItem = { path: reported.path, kind: item.kind, iid: item.iid };
   const key = gitlabNodeKey(instance, self);
   const issue = item.kind === "issue";
-  const [links, closing, notes] = await Promise.all([
+  const [links, closing, notes, hierarchy] = await Promise.all([
     issue
       ? list(reader, api(item, "/links"), "issue links", false)
       : Promise.resolve<Listing>({ items: [] }),
@@ -312,6 +356,7 @@ async function readItem(
       true,
     ),
     list(reader, api(item, "/notes"), "system notes", true),
+    issue ? readHierarchy(reader, self, instance) : { edges: [], coverage: undefined },
   ]);
   const targets = new Map<string, GitLabItem>();
   const edges = new Map<string, WorkEdge>();
@@ -323,7 +368,7 @@ async function readItem(
   };
   for (const value of links.items) {
     const link = object(value);
-    const target = linked(link, instance);
+    const target = linked(link.web_url, instance);
     const type = text(link.link_type);
     if (!target) continue;
     add(target, {
@@ -336,7 +381,7 @@ async function readItem(
     });
   }
   for (const value of closing.items) {
-    const target = linked(value, instance);
+    const target = linked(object(value).web_url, instance);
     if (!target) continue;
     const [mr, closed] = issue ? [target, self] : [self, target];
     add(target, {
@@ -364,6 +409,17 @@ async function readItem(
       evidence: { kind: "relation", id: `note:${String(note.id)}` },
     });
   }
+  for (const { target, direction } of hierarchy.edges) {
+    add(target, {
+      relation: "parent_of",
+      direction,
+      nativeRelation: "parent",
+      evidence: {
+        kind: "hierarchy",
+        id: gitlabNodeKey(instance, direction === "outgoing" ? target : self),
+      },
+    });
+  }
   const state = text(body.state);
   return {
     host: instance,
@@ -386,7 +442,7 @@ async function readItem(
       depth,
       edges: [...edges.keys()].sort().map((identity) => edges.get(identity) as WorkEdge),
       externalLinks: [],
-      coverage: [links.coverage, closing.coverage, notes.coverage].filter(
+      coverage: [links.coverage, closing.coverage, notes.coverage, hierarchy.coverage].filter(
         (part): part is ReadCoverage => part !== undefined,
       ),
     },
@@ -486,7 +542,12 @@ export async function buildGitLabGraph(
     ...(reader.label ? { readSource: reader.label } : {}),
     seeds: [first.node.key],
     scope: {
-      relationships: ["issue links", "closing merge requests", "system note mentions"],
+      relationships: [
+        "issue links",
+        "closing merge requests",
+        "system note mentions",
+        "work item hierarchy",
+      ],
       crossProject: "one-hop",
       mentions: "system-notes-incoming",
       groupWorkItems: "listed-not-read",
@@ -503,7 +564,7 @@ export function renderGitLab(report: GitLabReport): string {
   return renderWorkMarkdown(report, {
     title: `GitLab graph · ${report.host}`,
     scope:
-      "Issue links, closing merge requests, and mentions from system notes. References into other projects are read one hop. Group-level work items are listed but not read.",
+      "Issue links, closing merge requests, mentions from system notes, and work item hierarchy. References into other projects are read one hop. Group-level work items are listed but not read.",
     status: (node) => (node.draft ? " · draft" : ""),
     footer: report.coverage.groupWorkItems.length
       ? [`Group work items: ${report.coverage.groupWorkItems.length} linked, not read.`]

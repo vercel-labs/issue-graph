@@ -10,6 +10,7 @@ import {
   renderGitLab,
   resolveGitLabReference,
 } from "./gitlab.js";
+import { gitlabDashboardModel } from "./gitlab-html.js";
 
 const HOST = "gitlab.example.com";
 const options = { maxDepth: 1, maxNodes: 80, hubThreshold: 12, concurrency: 2 };
@@ -40,6 +41,9 @@ const note = (id: number, body: string, system = true) => ({ id, body, system })
 function reader(routes: Record<string, unknown>, requests: string[] = []): GitLabReader {
   return {
     label: "fixture",
+    async getHierarchy() {
+      return hierarchyPage(null, []);
+    },
     async get(path) {
       requests.push(path);
       const [route, query] = path.split("?");
@@ -61,6 +65,18 @@ function reader(routes: Record<string, unknown>, requests: string[] = []): GitLa
 const base = (path: string, kind: Kind, iid: number) =>
   `projects/${encodeURIComponent(path)}/${kind === "issue" ? "issues" : "merge_requests"}/${iid}`;
 const key = (path: string, kind: Kind, iid: number) => gitlabNodeKey(HOST, { path, kind, iid });
+
+function hierarchyPage(parent: string | null, children: string[], next?: string) {
+  const widget = {
+    __typename: "WorkItemWidgetHierarchy",
+    parent: parent === null ? null : { webUrl: parent },
+    children: {
+      nodes: children.map((webUrl) => ({ webUrl })),
+      pageInfo: { hasNextPage: next !== undefined, endCursor: next ?? null },
+    },
+  };
+  return { data: { project: { workItems: { nodes: [{ widgets: [widget] }] } } } };
+}
 
 describe("GitLab host", () => {
   test("normalizes bare hosts and origins the same way", () => {
@@ -148,6 +164,80 @@ describe("GitLab locators", () => {
 });
 
 describe("buildGitLabGraph", () => {
+  test("follows paged hierarchy in both directions and keeps cross-project work one hop", async () => {
+    const routes = {
+      [base(API, "issue", 1)]: item(API, "issue", 1),
+      [base(API, "issue", 2)]: item(API, "issue", 2),
+      [base(API, "merge_request", 2)]: item(API, "merge_request", 2),
+      [`${base(API, "issue", 2)}/closed_by`]: [item(API, "merge_request", 2)],
+      [base(WEB, "issue", 3)]: item(WEB, "issue", 3),
+      [base(WEB, "issue", 4)]: item(WEB, "issue", 4),
+    };
+    const requests: string[] = [];
+    const source = {
+      ...reader(routes, requests),
+      async getHierarchy(path: string, iid: number, after?: string) {
+        if (path === WEB) return hierarchyPage(url(API, "issue", 1), [url(WEB, "issue", 4)]);
+        if (iid === 2) return hierarchyPage(url(API, "issue", 1), []);
+        return after === "next"
+          ? hierarchyPage(null, [url(WEB, "issue", 3)])
+          : hierarchyPage(null, [url(API, "issue", 2)], "next");
+      },
+    };
+    const report = await buildGitLabGraph(source, url(API, "issue", 1), {
+      ...options,
+      maxDepth: 2,
+    });
+    expect(Object.fromEntries(report.nodes.map((node) => [node.identifier, node.depth]))).toEqual({
+      [`${API}#1`]: 0,
+      [`${API}#2`]: 1,
+      [`${WEB}#3`]: 1,
+      [`${API}!2`]: 2,
+    });
+    expect(requests).not.toContain(base(WEB, "issue", 4));
+    expect(report.coverageComplete).toBe(true);
+    expect(report.coverage.depthBoundaries).toContain(key(WEB, "issue", 3));
+    const parentEdge = report.nodes[0].edges.find((edge) => edge.to === key(API, "issue", 2));
+    expect(parentEdge).toMatchObject({ relation: "parent_of", direction: "outgoing" });
+    const model = gitlabDashboardModel(report);
+    expect(
+      model.nodes[key(API, "issue", 1)].out.filter((edge) => edge.via === "parent of"),
+    ).toMatchObject([{ to: key(API, "issue", 2) }, { to: key(WEB, "issue", 3) }]);
+    expect(model.nodes[key(API, "issue", 2)].in).toContainEqual({
+      from: key(API, "issue", 1),
+      via: "child of",
+      evidence: parentEdge?.evidence,
+    });
+
+    const childReport = await buildGitLabGraph(source, url(API, "issue", 2), options);
+    expect(childReport.nodes[0].edges).toContainEqual({
+      ...parentEdge,
+      to: key(API, "issue", 1),
+      direction: "incoming",
+    });
+    expect(childReport.nodes.map((node) => node.key)).toContain(key(API, "issue", 1));
+  });
+
+  test("keeps hierarchy edges from earlier pages when a later read fails", async () => {
+    const source = {
+      ...reader({ [base(API, "issue", 1)]: item(API, "issue", 1) }),
+      async getHierarchy(_path: string, _iid: number, after?: string) {
+        if (after) return { errors: [{ message: "Hierarchy read failed" }] };
+        return hierarchyPage(null, [url(API, "issue", 2)], "next");
+      },
+    };
+    const report = await buildGitLabGraph(source, url(API, "issue", 1), {
+      ...options,
+      maxDepth: 0,
+    });
+    expect(report.coverageComplete).toBe(false);
+    expect(report.coverage.partial).toEqual([key(API, "issue", 1)]);
+    expect(report.nodes[0].edges).toMatchObject([{ to: key(API, "issue", 2) }]);
+    expect(report.nodes[0].coverage).toEqual([
+      { source: "work item hierarchy", pages: 2, complete: false, reason: "read-failed" },
+    ]);
+  });
+
   test("reads links, closing MRs, and mentions, keeping #1 and !1 separate", async () => {
     const routes = {
       [base(API, "issue", 1)]: item(API, "issue", 1),

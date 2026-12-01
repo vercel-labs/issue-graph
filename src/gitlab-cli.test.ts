@@ -10,6 +10,14 @@ function fixture(hosts: Array<string | undefined> = []): (host?: string) => GitL
     hosts.push(host);
     return {
       label: "glab",
+      async getHierarchy() {
+        const hierarchy = {
+          __typename: "WorkItemWidgetHierarchy",
+          parent: null,
+          children: { nodes: [], pageInfo: { hasNextPage: false } },
+        };
+        return { data: { project: { workItems: { nodes: [{ widgets: [hierarchy] }] } } } };
+      },
       async get(path) {
         if (path === ROOT) return { id: 1, iid: 1, title: "Root", state: "opened", web_url: URL };
         if (path.startsWith(`${ROOT}/`)) return [];

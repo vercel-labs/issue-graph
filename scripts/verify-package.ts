@@ -185,7 +185,17 @@ if (args[0] === "version") {
 assert.deepEqual(args.slice(0, 5), ["api", "--method", "GET", "--hostname", "gitlab.fixture.test"]);
 const path = args[5];
 const root = "projects/eng%2Fplatform%2Fapi/";
-if (path === root + "issues/1") {
+if (path === "graphql") {
+  assert.equal(args[6], "--raw-field");
+  assert.match(args[7], /^query=query\b/);
+  assert.match(args[7], /WorkItemWidgetHierarchy/);
+  const hierarchy = {
+    __typename: "WorkItemWidgetHierarchy",
+    parent: null,
+    children: { nodes: [], pageInfo: { hasNextPage: false } },
+  };
+  console.log(JSON.stringify({ data: { project: { workItems: { nodes: [{ widgets: [hierarchy] }] } } } }));
+} else if (path === root + "issues/1") {
   console.log(JSON.stringify({ id: 1, iid: 1, title: "GitLab fixture issue", state: "opened", web_url: "https://gitlab.fixture.test/eng/platform/api/-/work_items/1" }));
 } else if (path === root + "merge_requests/1") {
   console.log(JSON.stringify({ id: 2, iid: 1, title: "GitLab fixture MR", state: "merged", web_url: "https://gitlab.fixture.test/eng/platform/api/-/merge_requests/1" }));

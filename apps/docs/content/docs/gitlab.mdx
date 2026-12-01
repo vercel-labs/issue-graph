@@ -1,9 +1,9 @@
 ---
 title: GitLab
-description: Map GitLab issue links, closing merge requests, and mentions on gitlab.com or a self-managed instance through the GitLab CLI (glab), then open the run in the dashboard.
+description: Map GitLab issue links, closing merge requests, mentions, and work item hierarchy on gitlab.com or a self-managed instance through the GitLab CLI (glab), then open the run in the dashboard.
 ---
 
-`issue-graph gitlab` starts from one GitLab issue or merge request and maps what it blocks, what blocks it, related issues, the merge requests that close it, and the items that mention it. It reads GitLab through the [GitLab CLI](https://gitlab.com/gitlab-org/cli) (`glab`), so your GitLab credentials stay in `glab`, and it saves the run to the same dashboard as GitHub, Linear, and Jira. It works with gitlab.com and self-managed instances.
+`issue-graph gitlab` starts from one GitLab issue or merge request and maps what it blocks, what blocks it, related issues, the merge requests that close it, the items that mention it, and its parent and children. It reads GitLab through the [GitLab CLI](https://gitlab.com/gitlab-org/cli) (`glab`), so your GitLab credentials stay in `glab`, and it saves the run to the same dashboard as GitHub, Linear, and Jira. It works with gitlab.com and self-managed instances.
 
 ## Connect GitLab
 
@@ -53,6 +53,7 @@ The command writes local files only with `--html` or `--open`. `opened` maps to 
 - Issue links with their native type: `relates_to`, which is undirected, and `blocks`, with its direction. GitLab reports the far end of a `blocks` link as `is_blocked_by`, so both ends become one `blocks` edge.
 - Merge requests that close an issue, read from both the issue and the merge request.
 - Mentions from GitLab's "mentioned in" system notes, such as `mentioned in merge request !34`.
+- Work item parents and children. The dashboard shows `parent of` and `child of`. Hierarchy edges show structure and do not count as closing links.
 - Native state, draft status of merge requests, and update time.
 
 Issues (`#12`) and merge requests (`!12`) are separate nodes, even when they share a number in one project. Node keys have the form `gitlab:<host>:<project path>#<iid>` for issues and `gitlab:<host>:<project path>!<iid>` for merge requests, with the project path in lowercase because GitLab paths are case-insensitive. The host comes from the web URL GitLab returns for the first item. Projects in nested groups keep their full path.
@@ -63,7 +64,7 @@ References between items in the seed's project recurse up to `--depth`. A refere
 
 GitLab records a mention as a system note on the item that was mentioned, so issue-graph reads mentions from that side. When an issue's description names another issue, the edge appears once issue-graph reads the other issue, and not when it stops before it. issue-graph doesn't parse descriptions or comments itself, and it ignores mentioned commits.
 
-Group-level work items, such as epics, can be linked to an issue, but the project API can't read them. They appear as link targets in the coverage under `groupWorkItems` and aren't read. Parent and child work item hierarchy isn't read.
+Group-level work items, such as epics, can be linked to an issue, but the project API can't read them. They appear as link targets in the coverage under `groupWorkItems` and aren't read.
 
 ## How issue-graph reads GitLab
 
@@ -73,7 +74,7 @@ Every read is a `glab api --method GET` call without a shell, such as:
 glab api --method GET --hostname gitlab.example.com "projects/group%2Fproject/issues/12/links"
 ```
 
-An issue takes four reads: the issue, its links, the merge requests that close it, and its notes. A merge request takes three: the merge request, the issues it closes, and its notes. Lists are read 100 items per page, up to 10 pages. `--concurrency` sets how many items are read at once, from 1 to 16, with a default of 4.
+An issue takes five reads for the first page of each listing. Four REST reads fetch the issue, links, closing merge requests, and notes. One GraphQL query fetches the work item parent and children. A merge request takes three REST reads for the merge request, the issues it closes, and its notes. Paginated listings have up to 100 items per page and stop at 10 pages. `--concurrency` sets how many items are read at once, from 1 to 16, with a default of 4.
 
 ## Coverage and exit codes
 
@@ -82,7 +83,7 @@ The command exits with `0` when coverage is complete within the requested scope,
 These conditions make coverage partial:
 
 - A linked item that can't be read. It stays in the graph as unavailable with an error code, such as `NOT_FOUND`, `UNAUTHORIZED`, or `FORBIDDEN`.
-- A list of links, closing items, or notes that fails, or that has more than 10 pages. A list of exactly 10 full pages is complete.
+- A list of links, closing items, notes, or hierarchy edges that fails or has more than 10 pages. A list of exactly 10 full pages is complete. An instance that does not return the hierarchy widget also makes coverage partial.
 - The `--max-nodes` cap or an unexpanded hub.
 
 When the first item can't be read, the command prints the error code on stderr, prints no report, and exits with `1`. Depth boundaries and group work items appear in the coverage but don't make it partial.

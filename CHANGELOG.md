@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- GitLab graphs follow work item parents and children within the existing depth limits. The dashboard labels them `parent of` and `child of`. A failed or truncated hierarchy read marks the graph partial.
+
 <!-- release:start -->
 ## 0.8.0
 

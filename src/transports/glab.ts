@@ -48,7 +48,7 @@ function parseVersion(output: string): [number, number] | undefined {
 }
 
 /**
- * Reads GitLab REST resources by running `glab api --method GET` without a shell.
+ * Reads GitLab through `glab api --method GET` without a shell.
  * glab holds the credentials, including `GITLAB_TOKEN`; this reader never sees a token.
  */
 export function glabGitLabReader(options: GlabGitLabReaderOptions = {}): GitLabReader {
@@ -83,30 +83,53 @@ export function glabGitLabReader(options: GlabGitLabReaderOptions = {}): GitLabR
         },
       );
     });
+  async function get(args: string[]): Promise<unknown> {
+    supported ??= checkVersion();
+    await supported;
+    // glab takes a bare hostname; its host configuration supplies a nondefault API port.
+    const hostname = host?.replace(/:\d+$/, "");
+    return new Promise((resolve, reject) => {
+      execFile(
+        binary,
+        ["api", "--method", "GET", ...(hostname ? ["--hostname", hostname] : []), ...args],
+        { encoding: "utf8", timeout, maxBuffer, killSignal: "SIGKILL" },
+        (error, stdout, stderr) => {
+          if (error) return reject(failure(error, stderr));
+          try {
+            resolve(JSON.parse(stdout));
+          } catch {
+            reject(new GitLabReadError("INVALID_PAYLOAD", "glab did not print JSON"));
+          }
+        },
+      );
+    });
+  }
   return {
     label: "glab",
     async get(path) {
       if (!READ_PATH.test(path)) throw new GitLabReadError("INVALID_PATH");
-      supported ??= checkVersion();
-      await supported;
-      // glab takes a bare hostname; its host configuration supplies a nondefault API port.
-      const hostname = host?.replace(/:\d+$/, "");
-      const args = ["api", "--method", "GET", ...(hostname ? ["--hostname", hostname] : []), path];
-      return new Promise((resolve, reject) => {
-        execFile(
-          binary,
-          args,
-          { encoding: "utf8", timeout, maxBuffer, killSignal: "SIGKILL" },
-          (error, stdout, stderr) => {
-            if (error) return reject(failure(error, stderr));
-            try {
-              resolve(JSON.parse(stdout));
-            } catch {
-              reject(new GitLabReadError("INVALID_PAYLOAD", "glab did not print JSON"));
+      return get([path]);
+    },
+    getHierarchy(path, iid, after) {
+      const query = `query {
+        project(fullPath: ${JSON.stringify(path)}) {
+          workItems(iid: ${JSON.stringify(String(iid))}, first: 1) {
+            nodes {
+              widgets {
+                __typename
+                ... on WorkItemWidgetHierarchy {
+                  parent { webUrl }
+                  children(first: 100, after: ${JSON.stringify(after ?? null)}) {
+                    nodes { webUrl }
+                    pageInfo { hasNextPage endCursor }
+                  }
+                }
+              }
             }
-          },
-        );
-      });
+          }
+        }
+      }`;
+      return get(["graphql", "--raw-field", `query=${query}`]);
     },
   };
 }

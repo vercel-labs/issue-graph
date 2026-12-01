@@ -46,7 +46,7 @@ Pass the same `site` to the reader and the options, or omit both to use the `twg
 
 ## Read GitLab through glab
 
-`buildGitLabGraph` reads a bounded GitLab neighborhood through any `GitLabReader`. `glabGitLabReader` runs the `glab` on your `PATH`:
+`buildGitLabGraph` reads a bounded GitLab neighborhood through a `GitLabReader`. `glabGitLabReader` runs `glab` on your `PATH` for REST and GraphQL reads. Custom readers can implement `getHierarchy(path, iid, after)` to return a GraphQL response for one hierarchy page. Issue coverage is partial when the reader only supports REST.
 
 ```ts
 import { buildGitLabGraph, renderGitLab } from "issue-graph";

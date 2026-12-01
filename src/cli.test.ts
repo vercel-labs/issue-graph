@@ -495,13 +495,15 @@ test("jira exits 1 for an epic whose issue type has no hierarchy level", async (
   }
 });
 
-test("gitlab runs glab from PATH with GET reads and reports system note mentions", async () => {
+test("gitlab reads hierarchy and system note mentions through glab GET requests", async () => {
   const dir = mkdtempSync(join(tmpdir(), "issue-graph-cli-glab-"));
   try {
     const script = `#!/bin/sh
 if [ "$1" = version ]; then echo 'glab 1.126.0 (abc1234)'; exit 0; fi
+[ "$2" = --method ] && [ "$3" = GET ] || exit 1
 for last; do :; done
 case "$last" in
+  query=query*WorkItemWidgetHierarchy*) echo '{"data":{"project":{"workItems":{"nodes":[{"widgets":[{"__typename":"WorkItemWidgetHierarchy","parent":null,"children":{"nodes":[{"webUrl":"https://gitlab.example.com/acme/platform/api/-/work_items/2"}],"pageInfo":{"hasNextPage":false}}}]}]}}}}' ;;
   projects/acme%2Fplatform%2Fapi/issues/1) echo '{"id":1,"iid":1,"title":"Root","state":"opened","web_url":"https://gitlab.example.com/acme/platform/api/-/issues/1"}' ;;
   projects/acme%2Fplatform%2Fapi/issues/1/notes*) echo '[{"id":9,"system":true,"body":"mentioned in issue #2"}]' ;;
   *) echo '[]' ;;
@@ -528,6 +530,11 @@ esac
     expect(report.nodes[0].key).toBe("gitlab:gitlab.example.com:acme/platform/api#1");
     expect(report.nodes[0].edges).toMatchObject([
       { to: "gitlab:gitlab.example.com:acme/platform/api#2", nativeRelation: "mentions" },
+      {
+        to: "gitlab:gitlab.example.com:acme/platform/api#2",
+        relation: "parent_of",
+        direction: "outgoing",
+      },
     ]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
