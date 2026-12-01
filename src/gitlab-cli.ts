@@ -38,9 +38,9 @@ system notes on the item that was mentioned, so an item's own outgoing text
 references appear only when GitLab recorded them on the target. Group-level
 work items, such as epics, are listed as link targets but not read.
 Coverage is partial when a linked item can't be read, a relationship or note
-listing fails or hits the page limit, a dependency target is missing or invalid,
-the node cap is reached, or a hub is left unexpanded. An unavailable dependency
-route does not make coverage partial.
+listing fails or exceeds the page limit, a dependency target is missing or
+invalid, the node cap is reached, or a hub is left unexpanded. An unavailable
+dependency route does not make coverage partial.
 Exit codes: 0 complete within scope, 1 partial or failed, 2 invalid usage.`;
 
 export type GitLabIO = WorkIO<GitLabReport>;

@@ -83,7 +83,7 @@ The command exits with `0` when coverage is complete within the requested scope,
 These conditions make coverage partial:
 
 - A linked item that can't be read. It stays in the graph as unavailable with an error code, such as `NOT_FOUND`, `UNAUTHORIZED`, or `FORBIDDEN`.
-- A relationship or note listing that fails or has more than 10 pages. A list of exactly 10 full pages is complete. If GitLab does not offer a dependency route, that route is skipped.
+- A relationship or note listing that fails or exceeds the page limit. A list of exactly 10 full pages is complete. If GitLab does not offer a dependency route, that route is skipped.
 - A dependency whose target GitLab omits, whose URL can't be parsed, or whose URL names another host. The graph keeps the dependencies it can identify.
 - The `--max-nodes` cap or an unexpanded hub.
 

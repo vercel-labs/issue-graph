@@ -322,7 +322,7 @@ Use `issue-graph gitlab --help` before a GitLab workflow. The command reads thro
 - References within the seed's project recurse to `--depth`; references into other projects are read at the next depth and not expanded. Group-level work items such as epics are listed under `coverage.groupWorkItems` and not read.
 - `--open` or `--html PATH` writes the explorer and saves the model `gitlab:<host>:project:<path>`, so `query` and `dashboard` work offline. `--no-save` skips saving; without `--html` or `--open` the command writes no local files.
 
-Read coverage before making completeness claims: unreadable items, failed or page-capped relationship or note listings, skipped dependency targets, the node cap, and unexpanded hubs make the graph partial and exit `1`. If GitLab does not offer a dependency route, that route is skipped without affecting coverage. On gitlab.com without a login, links and notes are refused, so the graph is partial. An unreadable item is not absent work.
+Read coverage before making completeness claims: unreadable items, relationship or note listings that fail or exceed the page limit, skipped dependency targets, the node cap, and unexpanded hubs make the graph partial and exit `1`. If GitLab does not offer a dependency route, that route is skipped without affecting coverage. On gitlab.com without a login, links and notes are refused, so the graph is partial. An unreadable item is not absent work.
 
 ## YouTrack reads
 

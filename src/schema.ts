@@ -149,7 +149,7 @@ export const ISSUE_GRAPH_SCHEMA = {
         "commits",
       ],
       failures:
-        "unreadable linked items stay as unavailable nodes with an error code; a seed that can't be read exits 1 with the code on stderr and no report; failed or page-capped relationship or note listings and skipped merge request dependency targets mark the item partial; dependency routes absent on the server do not affect coverage",
+        "unreadable linked items stay as unavailable nodes with an error code; a seed that can't be read exits 1 with the code on stderr and no report; relationship or note listings that fail or exceed the page limit and skipped merge request dependency targets mark the item partial; dependency routes absent on the server do not affect coverage",
       exitCodes: { completeWithinScope: 0, incompleteOrFailure: 1, usageError: 2 },
       jsonFlag: "--json emits the report on stdout; takes no path",
       description:

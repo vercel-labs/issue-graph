@@ -107,6 +107,20 @@ describe("glabGitLabReader", () => {
     );
   });
 
+  test("ignores HTTP 404 in debug headers when the API returns HTTP 503", async () => {
+    const path = "projects/acme%2Fapi/merge_requests/1/blocks?per_page=100&page=1";
+    const binary = stub(
+      "glab-debug-503",
+      `echo '{"error":"404 Not Found"}'
+printf '%s\\r\\n' 'HTTP/2.0 503 Service Unavailable' 'X-Upstream-Error: HTTP 404' '' >&2
+echo 'glab: HTTP 503' >&2
+exit 1`,
+    );
+    await expect(glabGitLabReader({ binary }).get(path)).rejects.toMatchObject({
+      code: "GLAB_FAILED",
+    });
+  });
+
   test("fails closed before any read when glab is older than 1.126 or its version is unreadable", async () => {
     const read = "projects/acme%2Fapi/issues/1";
     const log = join(dir, "old.txt");

@@ -33,7 +33,7 @@ function failure(error: ExecException, stderr: string, stdout = "") {
   if (error.killed || error.signal)
     return new GitLabReadError("TIMEOUT", "glab did not finish in time");
   if (
-    /\bHTTP 404\b/.test(stderr) &&
+    /^glab: HTTP 404$/m.test(stderr) &&
     /^\{\s*"error"\s*:\s*"404 Not Found"\s*\}$/.test(stdout.trim())
   )
     return new GitLabReadError("ROUTE_NOT_FOUND");
