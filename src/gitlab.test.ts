@@ -222,6 +222,35 @@ describe("buildGitLabGraph", () => {
     expect(childReport.nodes.map((node) => node.key)).toContain(key(API, "issue", 1));
   });
 
+  test("keeps child edges with a legacy epic parent and an unrecognized child URL", async () => {
+    const epic = gitlabNodeKey(HOST, { path: "acme", kind: "issue", iid: 9, group: true });
+    const source = {
+      ...reader({ [base(API, "issue", 1)]: item(API, "issue", 1) }),
+      async getHierarchy() {
+        return hierarchyPage(`https://${HOST}/groups/acme/-/epics/9`, [
+          `https://${HOST}/${API}/-/unknown/3`,
+          url(API, "issue", 2),
+        ]);
+      },
+    };
+    const report = await buildGitLabGraph(source, url(API, "issue", 1), {
+      ...options,
+      maxDepth: 0,
+    });
+    expect(report.nodes[0].edges).toContainEqual(
+      expect.objectContaining({
+        to: key(API, "issue", 2),
+        relation: "parent_of",
+        direction: "outgoing",
+      }),
+    );
+    expect(report.nodes[0].edges).toContainEqual(
+      expect.objectContaining({ to: epic, relation: "parent_of", direction: "incoming" }),
+    );
+    expect(report.coverage.groupWorkItems).toEqual([epic]);
+    expect(report.coverageComplete).toBe(true);
+  });
+
   test("marks hierarchy partial when GitLab reports children but returns none", async () => {
     const source = {
       ...reader({ [base(API, "issue", 1)]: item(API, "issue", 1) }),

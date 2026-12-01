@@ -17,6 +17,8 @@ You can set `GITLAB_TOKEN` instead. From version 1.126, `glab` sends that token 
 
 issue-graph doesn't install `glab`, start its login, or read its credentials. When `glab` isn't on your `PATH`, the command fails with `GLAB_NOT_FOUND`. Without a login, GitLab reports a private project as `NOT_FOUND`, and gitlab.com returns public issues and merge requests but refuses issue links and notes, so the graph is partial.
 
+Work item hierarchy reads require GitLab 17.2 or later because older versions reject the `hasParent` field and leave coverage partial.
+
 ## Map an issue or merge request
 
 Pass an issue, work item, or merge request URL, which names the host for you:
@@ -84,6 +86,7 @@ These conditions make coverage partial:
 
 - A linked item that can't be read. It stays in the graph as unavailable with an error code, such as `NOT_FOUND`, `UNAUTHORIZED`, or `FORBIDDEN`.
 - A list of links, closing items, notes, or hierarchy edges that fails or has more than 10 pages. A list of exactly 10 full pages is complete.
+- GitLab reports a parent the account cannot read.
 - GitLab reports that a work item has children but returns none that the account can read.
 - The `--max-nodes` cap or an unexpanded hub.
 

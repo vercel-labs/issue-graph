@@ -12,7 +12,7 @@ const HOST = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9]
 const SEGMENT = /^[A-Za-z0-9_][\w.-]*$/;
 const REFERENCE = /^(.*?)([#!])([1-9]\d*)$/;
 const ITEM_PATH =
-  /^\/(groups\/)?(.+?)\/-\/(issues(?:\/incident)?|work_items|merge_requests)\/([1-9]\d*)(?:\/.*)?$/;
+  /^\/(groups\/)?(.+?)\/-\/(issues(?:\/incident)?|work_items|merge_requests|epics)\/([1-9]\d*)(?:\/.*)?$/;
 const MENTION = /^mentioned in ([a-z ]+?) ((?:[\w.-]+(?:\/[\w.-]+)*)?[#!][1-9]\d*)$/;
 const PER_PAGE = 100;
 const MAX_PAGES = 10;
@@ -73,7 +73,7 @@ export function parseGitLabUrl(input: string): (GitLabItem & { host: string }) |
     const [, group, path, route, iid] = match;
     const host = url.host.toLowerCase();
     if (!HOST.test(host) || (!validPath(path) && !(group && SEGMENT.test(path)))) return undefined;
-    if (group && route !== "work_items") return undefined;
+    if (group ? route !== "work_items" && route !== "epics" : route === "epics") return undefined;
     return {
       host,
       path,
@@ -257,10 +257,9 @@ async function list(
 
 type HierarchyEdge = { target: GitLabItem; direction: "incoming" | "outgoing" };
 
-function hierarchyTarget(value: unknown, host: string): GitLabItem {
+function hierarchyTarget(value: unknown, host: string): GitLabItem | undefined {
   const target = linked(object(value).webUrl, host);
-  if (target?.kind !== "issue") throw new GitLabReadError("INVALID_PAYLOAD");
-  return target;
+  return target?.kind === "issue" ? target : undefined;
 }
 
 async function readHierarchy(
@@ -289,12 +288,14 @@ async function readHierarchy(
       if (!widget) return page === 1 ? { edges } : incomplete(page, "read-failed");
       if (page === 1) {
         hiddenParent = widget.hasParent === true && widget.parent === null;
-        if (widget.parent !== null)
-          edges.push({ target: hierarchyTarget(widget.parent, host), direction: "incoming" });
+        const target = widget.parent === null ? undefined : hierarchyTarget(widget.parent, host);
+        if (target) edges.push({ target, direction: "incoming" });
       }
       const children = object(widget.children);
-      for (const child of array(children.nodes))
-        edges.push({ target: hierarchyTarget(child, host), direction: "outgoing" });
+      for (const child of array(children.nodes)) {
+        const target = hierarchyTarget(child, host);
+        if (target) edges.push({ target, direction: "outgoing" });
+      }
       const info = object(children.pageInfo);
       if (info.hasNextPage === false) {
         if (
