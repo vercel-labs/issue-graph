@@ -67,11 +67,12 @@ function hierarchyPage(
   parent: string | null,
   children: string[],
   next?: string,
-  hasChildren = children.length > 0,
+  { hasChildren = children.length > 0, hasParent = parent !== null } = {},
 ) {
   const widget = {
     __typename: "WorkItemWidgetHierarchy",
     hasChildren,
+    hasParent,
     parent: parent === null ? null : { webUrl: parent },
     children: {
       nodes: children.map((webUrl) => ({ webUrl })),
@@ -225,7 +226,7 @@ describe("buildGitLabGraph", () => {
     const source = {
       ...reader({ [base(API, "issue", 1)]: item(API, "issue", 1) }),
       async getHierarchy() {
-        return hierarchyPage(null, [], undefined, true);
+        return hierarchyPage(null, [], undefined, { hasChildren: true });
       },
     };
     const report = await buildGitLabGraph(source, url(API, "issue", 1), options);
@@ -237,11 +238,32 @@ describe("buildGitLabGraph", () => {
     ]);
   });
 
-  test("keeps hierarchy edges from earlier pages when a later read fails", async () => {
+  test("marks a hidden parent partial and keeps readable children", async () => {
+    const source = {
+      ...reader({ [base(API, "issue", 1)]: item(API, "issue", 1) }),
+      async getHierarchy() {
+        return hierarchyPage(null, [url(API, "issue", 2)], undefined, { hasParent: true });
+      },
+    };
+    const report = await buildGitLabGraph(source, url(API, "issue", 1), {
+      ...options,
+      maxDepth: 0,
+    });
+    expect(report.coverageComplete).toBe(false);
+    expect(report.nodes[0].edges).toMatchObject([{ to: key(API, "issue", 2) }]);
+    expect(report.nodes[0].coverage).toEqual([
+      { source: "work item hierarchy", pages: 1, complete: false, reason: "read-failed" },
+    ]);
+  });
+
+  test.each([
+    ["returns errors", { errors: [{ message: "Hierarchy read failed" }] }],
+    ["omits the widget", { data: { project: { workItems: { nodes: [{ widgets: [] }] } } } }],
+  ])("keeps earlier hierarchy edges when a later page %s", async (_reason, response) => {
     const source = {
       ...reader({ [base(API, "issue", 1)]: item(API, "issue", 1) }),
       async getHierarchy(_path: string, _iid: number, after?: string) {
-        if (after) return { errors: [{ message: "Hierarchy read failed" }] };
+        if (after) return response;
         return hierarchyPage(null, [url(API, "issue", 2)], "next");
       },
     };

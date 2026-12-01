@@ -275,6 +275,7 @@ async function readHierarchy(
   });
   if (!reader.getHierarchy) return { edges };
   let after: string | undefined;
+  let hiddenParent = false;
   for (let page = 1; page <= MAX_PAGES; page++) {
     try {
       const body = object(await reader.getHierarchy(item.path, item.iid, after));
@@ -285,15 +286,21 @@ async function readHierarchy(
       const widget = array(object(nodes[0]).widgets)
         .map(object)
         .find((value) => value.__typename === "WorkItemWidgetHierarchy");
-      if (!widget) return { edges };
-      if (page === 1 && widget.parent !== null)
-        edges.push({ target: hierarchyTarget(widget.parent, host), direction: "incoming" });
+      if (!widget) return page === 1 ? { edges } : incomplete(page, "read-failed");
+      if (page === 1) {
+        hiddenParent = widget.hasParent === true && widget.parent === null;
+        if (widget.parent !== null)
+          edges.push({ target: hierarchyTarget(widget.parent, host), direction: "incoming" });
+      }
       const children = object(widget.children);
       for (const child of array(children.nodes))
         edges.push({ target: hierarchyTarget(child, host), direction: "outgoing" });
       const info = object(children.pageInfo);
       if (info.hasNextPage === false) {
-        if (widget.hasChildren === true && !edges.some((edge) => edge.direction === "outgoing"))
+        if (
+          hiddenParent ||
+          (widget.hasChildren === true && !edges.some((edge) => edge.direction === "outgoing"))
+        )
           return incomplete(page, "read-failed");
         return { edges };
       }
