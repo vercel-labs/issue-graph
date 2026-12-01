@@ -118,6 +118,7 @@ export function glabGitLabReader(options: GlabGitLabReaderOptions = {}): GitLabR
               widgets {
                 __typename
                 ... on WorkItemWidgetHierarchy {
+                  hasChildren
                   parent { webUrl }
                   children(first: 100, after: ${JSON.stringify(after ?? null)}) {
                     nodes { webUrl }

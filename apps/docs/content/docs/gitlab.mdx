@@ -3,7 +3,7 @@ title: GitLab
 description: Map GitLab issue links, closing merge requests, mentions, and work item hierarchy on gitlab.com or a self-managed instance through the GitLab CLI (glab), then open the run in the dashboard.
 ---
 
-`issue-graph gitlab` starts from one GitLab issue or merge request and maps what it blocks, what blocks it, related issues, the merge requests that close it, the items that mention it, and its parent and children. It reads GitLab through the [GitLab CLI](https://gitlab.com/gitlab-org/cli) (`glab`), so your GitLab credentials stay in `glab`, and it saves the run to the same dashboard as GitHub, Linear, and Jira. It works with gitlab.com and self-managed instances.
+`issue-graph gitlab` starts from one GitLab issue or merge request and maps what it blocks, what blocks it, related issues, the merge requests that close it, and the items that mention it. It also follows parents and children of project work items it can read. It reads GitLab through the [GitLab CLI](https://gitlab.com/gitlab-org/cli) (`glab`), so your GitLab credentials stay in `glab`, and it saves the run to the same dashboard as GitHub, Linear, and Jira. It works with gitlab.com and self-managed instances.
 
 ## Connect GitLab
 
@@ -53,7 +53,7 @@ The command writes local files only with `--html` or `--open`. `opened` maps to 
 - Issue links with their native type: `relates_to`, which is undirected, and `blocks`, with its direction. GitLab reports the far end of a `blocks` link as `is_blocked_by`, so both ends become one `blocks` edge.
 - Merge requests that close an issue, read from both the issue and the merge request.
 - Mentions from GitLab's "mentioned in" system notes, such as `mentioned in merge request !34`.
-- Work item parents and children. The dashboard shows `parent of` and `child of`. Hierarchy edges show structure and do not count as closing links.
+- Parents and children of project work items readable through the [GitLab Issues REST API](https://docs.gitlab.com/api/issues/). That API excludes objectives and key results as seeds. The dashboard labels these relationships `parent of` and `child of`. Closing link counts exclude hierarchy edges.
 - Native state, draft status of merge requests, and update time.
 
 Issues (`#12`) and merge requests (`!12`) are separate nodes, even when they share a number in one project. Node keys have the form `gitlab:<host>:<project path>#<iid>` for issues and `gitlab:<host>:<project path>!<iid>` for merge requests, with the project path in lowercase because GitLab paths are case-insensitive. The host comes from the web URL GitLab returns for the first item. Projects in nested groups keep their full path.
@@ -83,7 +83,8 @@ The command exits with `0` when coverage is complete within the requested scope,
 These conditions make coverage partial:
 
 - A linked item that can't be read. It stays in the graph as unavailable with an error code, such as `NOT_FOUND`, `UNAUTHORIZED`, or `FORBIDDEN`.
-- A list of links, closing items, notes, or hierarchy edges that fails or has more than 10 pages. A list of exactly 10 full pages is complete. An instance that does not return the hierarchy widget also makes coverage partial.
+- A list of links, closing items, notes, or hierarchy edges that fails or has more than 10 pages. A list of exactly 10 full pages is complete.
+- GitLab reports that a work item has children but returns none that the account can read.
 - The `--max-nodes` cap or an unexpanded hub.
 
 When the first item can't be read, the command prints the error code on stderr, prints no report, and exits with `1`. Depth boundaries and group work items appear in the coverage but don't make it partial.

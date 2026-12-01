@@ -11,12 +11,7 @@ function fixture(hosts: Array<string | undefined> = []): (host?: string) => GitL
     return {
       label: "glab",
       async getHierarchy() {
-        const hierarchy = {
-          __typename: "WorkItemWidgetHierarchy",
-          parent: null,
-          children: { nodes: [], pageInfo: { hasNextPage: false } },
-        };
-        return { data: { project: { workItems: { nodes: [{ widgets: [hierarchy] }] } } } };
+        return { data: { project: { workItems: { nodes: [{ widgets: [] }] } } } };
       },
       async get(path) {
         if (path === ROOT) return { id: 1, iid: 1, title: "Root", state: "opened", web_url: URL };
@@ -60,13 +55,14 @@ test("help and invalid arguments never start glab", async () => {
   expect(hosts).toEqual([]);
 });
 
-test("passes the URL's host to the reader and prints JSON", async () => {
+test("prints complete JSON for a work item without a hierarchy widget", async () => {
   const hosts: Array<string | undefined> = [];
   const result = await invoke([URL, "--json"], fixture(hosts));
   expect(result.code).toBe(0);
   expect(hosts).toEqual(["gitlab.example.com"]);
   const report = JSON.parse(result.stdout);
   expect(report.host).toBe("gitlab.example.com");
+  expect(report.coverageComplete).toBe(true);
   expect(report.nodes[0].identifier).toBe("acme/platform/api#1");
 });
 

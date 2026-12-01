@@ -41,9 +41,6 @@ const note = (id: number, body: string, system = true) => ({ id, body, system })
 function reader(routes: Record<string, unknown>, requests: string[] = []): GitLabReader {
   return {
     label: "fixture",
-    async getHierarchy() {
-      return hierarchyPage(null, []);
-    },
     async get(path) {
       requests.push(path);
       const [route, query] = path.split("?");
@@ -66,9 +63,15 @@ const base = (path: string, kind: Kind, iid: number) =>
   `projects/${encodeURIComponent(path)}/${kind === "issue" ? "issues" : "merge_requests"}/${iid}`;
 const key = (path: string, kind: Kind, iid: number) => gitlabNodeKey(HOST, { path, kind, iid });
 
-function hierarchyPage(parent: string | null, children: string[], next?: string) {
+function hierarchyPage(
+  parent: string | null,
+  children: string[],
+  next?: string,
+  hasChildren = children.length > 0,
+) {
   const widget = {
     __typename: "WorkItemWidgetHierarchy",
+    hasChildren,
     parent: parent === null ? null : { webUrl: parent },
     children: {
       nodes: children.map((webUrl) => ({ webUrl })),
@@ -218,6 +221,22 @@ describe("buildGitLabGraph", () => {
     expect(childReport.nodes.map((node) => node.key)).toContain(key(API, "issue", 1));
   });
 
+  test("marks hierarchy partial when GitLab reports children but returns none", async () => {
+    const source = {
+      ...reader({ [base(API, "issue", 1)]: item(API, "issue", 1) }),
+      async getHierarchy() {
+        return hierarchyPage(null, [], undefined, true);
+      },
+    };
+    const report = await buildGitLabGraph(source, url(API, "issue", 1), options);
+    expect(report.nodes).toHaveLength(1);
+    expect(report.coverageComplete).toBe(false);
+    expect(report.coverage.partial).toEqual([key(API, "issue", 1)]);
+    expect(report.nodes[0].coverage).toEqual([
+      { source: "work item hierarchy", pages: 1, complete: false, reason: "read-failed" },
+    ]);
+  });
+
   test("keeps hierarchy edges from earlier pages when a later read fails", async () => {
     const source = {
       ...reader({ [base(API, "issue", 1)]: item(API, "issue", 1) }),
@@ -317,7 +336,9 @@ describe("buildGitLabGraph", () => {
     expect(report.coverage.groupWorkItems).toHaveLength(1);
     expect(report.coverageComplete).toBe(true);
     expect(requests.every((path) => path.startsWith("projects/"))).toBe(true);
+    expect(report.scope.relationships).not.toContain("work item hierarchy");
     const markdown = renderGitLab(report);
+    expect(markdown).not.toMatch(/work item hierarchy/i);
     expect(markdown).toContain(`← closes: ${API}!1`);
     expect(markdown).toContain("Group work items: 1 linked, not read.");
   });

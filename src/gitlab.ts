@@ -273,7 +273,7 @@ async function readHierarchy(
     edges,
     coverage: { source: "work item hierarchy", pages, complete: false, reason },
   });
-  if (!reader.getHierarchy) return incomplete(0, "read-failed");
+  if (!reader.getHierarchy) return { edges };
   let after: string | undefined;
   for (let page = 1; page <= MAX_PAGES; page++) {
     try {
@@ -285,14 +285,18 @@ async function readHierarchy(
       const widget = array(object(nodes[0]).widgets)
         .map(object)
         .find((value) => value.__typename === "WorkItemWidgetHierarchy");
-      if (!widget) throw new GitLabReadError("INVALID_PAYLOAD");
+      if (!widget) return { edges };
       if (page === 1 && widget.parent !== null)
         edges.push({ target: hierarchyTarget(widget.parent, host), direction: "incoming" });
       const children = object(widget.children);
       for (const child of array(children.nodes))
         edges.push({ target: hierarchyTarget(child, host), direction: "outgoing" });
       const info = object(children.pageInfo);
-      if (info.hasNextPage === false) return { edges };
+      if (info.hasNextPage === false) {
+        if (widget.hasChildren === true && !edges.some((edge) => edge.direction === "outgoing"))
+          return incomplete(page, "read-failed");
+        return { edges };
+      }
       if (info.hasNextPage !== true || info.endCursor === after)
         throw new GitLabReadError("INVALID_PAYLOAD");
       after = text(info.endCursor);
@@ -546,7 +550,7 @@ export async function buildGitLabGraph(
         "issue links",
         "closing merge requests",
         "system note mentions",
-        "work item hierarchy",
+        ...(reader.getHierarchy ? ["work item hierarchy"] : []),
       ],
       crossProject: "one-hop",
       mentions: "system-notes-incoming",
@@ -561,10 +565,12 @@ export async function buildGitLabGraph(
 }
 
 export function renderGitLab(report: GitLabReport): string {
+  const relationships = report.scope.relationships.includes("work item hierarchy")
+    ? "Issue links, closing merge requests, mentions from system notes, and work item hierarchy."
+    : "Issue links, closing merge requests, and mentions from system notes.";
   return renderWorkMarkdown(report, {
     title: `GitLab graph · ${report.host}`,
-    scope:
-      "Issue links, closing merge requests, mentions from system notes, and work item hierarchy. References into other projects are read one hop. Group-level work items are listed but not read.",
+    scope: `${relationships} References into other projects are read one hop. Group-level work items are listed but not read.`,
     status: (node) => (node.draft ? " · draft" : ""),
     footer: report.coverage.groupWorkItems.length
       ? [`Group work items: ${report.coverage.groupWorkItems.length} linked, not read.`]
