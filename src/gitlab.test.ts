@@ -65,7 +65,7 @@ const key = (path: string, kind: Kind, iid: number) => gitlabNodeKey(HOST, { pat
 
 function hierarchyPage(
   parent: string | null,
-  children: string[],
+  children: (string | null)[],
   next?: string,
   { hasChildren = children.length > 0, hasParent = parent !== null } = {},
 ) {
@@ -75,7 +75,7 @@ function hierarchyPage(
     hasParent,
     parent: parent === null ? null : { webUrl: parent },
     children: {
-      nodes: children.map((webUrl) => ({ webUrl })),
+      nodes: children.map((webUrl) => (webUrl === null ? null : { webUrl })),
       pageInfo: { hasNextPage: next !== undefined, endCursor: next ?? null },
     },
   };
@@ -222,15 +222,18 @@ describe("buildGitLabGraph", () => {
     expect(childReport.nodes.map((node) => node.key)).toContain(key(API, "issue", 1));
   });
 
-  test("keeps child edges with a legacy epic parent and an unrecognized child URL", async () => {
+  test("keeps a legacy epic parent and reads later pages after an unrecognized child URL", async () => {
     const epic = gitlabNodeKey(HOST, { path: "acme", kind: "issue", iid: 9, group: true });
     const source = {
       ...reader({ [base(API, "issue", 1)]: item(API, "issue", 1) }),
-      async getHierarchy() {
-        return hierarchyPage(`https://${HOST}/groups/acme/-/epics/9`, [
-          `https://${HOST}/${API}/-/unknown/3`,
-          url(API, "issue", 2),
-        ]);
+      async getHierarchy(_path: string, _iid: number, after?: string) {
+        return after === "next"
+          ? hierarchyPage(null, [url(API, "issue", 2)])
+          : hierarchyPage(
+              `https://${HOST}/groups/acme/-/epics/9`,
+              [`https://${HOST}/${API}/-/unknown/3`],
+              "next",
+            );
       },
     };
     const report = await buildGitLabGraph(source, url(API, "issue", 1), {
@@ -248,7 +251,10 @@ describe("buildGitLabGraph", () => {
       expect.objectContaining({ to: epic, relation: "parent_of", direction: "incoming" }),
     );
     expect(report.coverage.groupWorkItems).toEqual([epic]);
-    expect(report.coverageComplete).toBe(true);
+    expect(report.coverageComplete).toBe(false);
+    expect(report.nodes[0].coverage).toEqual([
+      { source: "work item hierarchy", pages: 2, complete: false, reason: "read-failed" },
+    ]);
   });
 
   test("marks hierarchy partial when GitLab reports children but returns none", async () => {
@@ -267,11 +273,15 @@ describe("buildGitLabGraph", () => {
     ]);
   });
 
-  test("marks a hidden parent partial and keeps readable children", async () => {
+  test.each([
+    ["a hidden parent", null, [], true],
+    ["an unparseable parent", "invalid URL", [], true],
+    ["a null child", null, [null], false],
+  ] as const)("marks %s partial and keeps readable children", async (_, parent, children, hasParent) => {
     const source = {
       ...reader({ [base(API, "issue", 1)]: item(API, "issue", 1) }),
       async getHierarchy() {
-        return hierarchyPage(null, [url(API, "issue", 2)], undefined, { hasParent: true });
+        return hierarchyPage(parent, [...children, url(API, "issue", 2)], undefined, { hasParent });
       },
     };
     const report = await buildGitLabGraph(source, url(API, "issue", 1), {
