@@ -1,6 +1,6 @@
 ---
 title: GitLab
-description: Map GitLab issue links, closing merge requests, and mentions on gitlab.com or a self-managed instance through the GitLab CLI (glab), then open the run in the dashboard.
+description: Map GitLab issue links, closing merge requests, merge request dependencies, and mentions on gitlab.com or a self-managed instance through the GitLab CLI (glab), then open the run in the dashboard.
 ---
 
 `issue-graph gitlab` starts from one GitLab issue or merge request and maps what it blocks, what blocks it, related issues, the merge requests that close it, and the items that mention it. It reads GitLab through the [GitLab CLI](https://gitlab.com/gitlab-org/cli) (`glab`), so your GitLab credentials stay in `glab`, and it saves the run to the same dashboard as GitHub, Linear, and Jira. It works with gitlab.com and self-managed instances.
@@ -52,6 +52,7 @@ The command writes local files only with `--html` or `--open`. `opened` maps to 
 
 - Issue links with their native type: `relates_to`, which is undirected, and `blocks`, with its direction. GitLab reports the far end of a `blocks` link as `is_blocked_by`, so both ends become one `blocks` edge.
 - Merge requests that close an issue, read from both the issue and the merge request.
+- Merge request dependencies appear as directed `blocks` edges. GitLab requires Premium or Ultimate on the blocked merge request's project. See [GitLab dependency tiers](https://docs.gitlab.com/user/project/merge_requests/dependencies/).
 - Mentions from GitLab's "mentioned in" system notes, such as `mentioned in merge request !34`.
 - Native state, draft status of merge requests, and update time.
 
@@ -73,7 +74,7 @@ Every read is a `glab api --method GET` call without a shell, such as:
 glab api --method GET --hostname gitlab.example.com "projects/group%2Fproject/issues/12/links"
 ```
 
-An issue takes four reads: the issue, its links, the merge requests that close it, and its notes. A merge request takes three: the merge request, the issues it closes, and its notes. Lists are read 100 items per page, up to 10 pages. `--concurrency` sets how many items are read at once, from 1 to 16, with a default of 4.
+An issue takes four reads: the issue, its links, the merge requests that close it, and its notes. For a merge request, issue-graph reads the merge request, the issues it closes, its notes, and the dependency lists `/blocks` and `/blockees`. Lists are read 100 items per page, up to 10 pages. `--concurrency` sets how many items are read at once, from 1 to 16, with a default of 4.
 
 ## Coverage and exit codes
 
@@ -82,7 +83,8 @@ The command exits with `0` when coverage is complete within the requested scope,
 These conditions make coverage partial:
 
 - A linked item that can't be read. It stays in the graph as unavailable with an error code, such as `NOT_FOUND`, `UNAUTHORIZED`, or `FORBIDDEN`.
-- A list of links, closing items, or notes that fails, or that has more than 10 pages. A list of exactly 10 full pages is complete.
+- A relationship or note listing that fails or has more than 10 pages. A list of exactly 10 full pages is complete. If GitLab does not offer a dependency route, that route is skipped.
+- A dependency whose target GitLab omits, whose URL can't be parsed, or whose URL names another host. The graph keeps the dependencies it can identify.
 - The `--max-nodes` cap or an unexpanded hub.
 
 When the first item can't be read, the command prints the error code on stderr, prints no report, and exits with `1`. Depth boundaries and group work items appear in the coverage but don't make it partial.

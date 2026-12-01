@@ -87,6 +87,26 @@ describe("glabGitLabReader", () => {
     ).rejects.toMatchObject({ code: "INVALID_PAYLOAD" });
   });
 
+  test("distinguishes a missing API route from a missing merge request", async () => {
+    const path = "projects/acme%2Fapi/merge_requests/1/blocks?per_page=100&page=1";
+    const missingRoute = stub(
+      "glab-missing-route",
+      `echo '{"error":"404 Not Found"}'\necho 'glab: HTTP 404' >&2\nexit 1`,
+    );
+    const missingMergeRequest = stub(
+      "glab-missing-mr",
+      `echo '{"message":"404 Not found"}'\necho 'glab: 404 Not found (HTTP 404)' >&2\nexit 1`,
+    );
+    await expect(glabGitLabReader({ binary: missingRoute }).get(path)).rejects.toMatchObject({
+      code: "ROUTE_NOT_FOUND",
+    });
+    await expect(glabGitLabReader({ binary: missingMergeRequest }).get(path)).rejects.toMatchObject(
+      {
+        code: "NOT_FOUND",
+      },
+    );
+  });
+
   test("fails closed before any read when glab is older than 1.126 or its version is unreadable", async () => {
     const read = "projects/acme%2Fapi/issues/1";
     const log = join(dir, "old.txt");

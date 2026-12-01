@@ -187,9 +187,14 @@ export interface GitLabReport {
 
 type RecordValue = Record<string, unknown>;
 
-function object(value: unknown): RecordValue {
+function record(value: unknown): RecordValue | undefined {
   if (value && typeof value === "object" && !Array.isArray(value)) return value as RecordValue;
-  throw new GitLabReadError("INVALID_PAYLOAD");
+}
+
+function object(value: unknown): RecordValue {
+  const result = record(value);
+  if (!result) throw new GitLabReadError("INVALID_PAYLOAD");
+  return result;
 }
 
 function text(value: unknown): string {
@@ -221,7 +226,7 @@ function linked(value: unknown, host: string): GitLabItem | undefined {
 
 interface Listing {
   items: unknown[];
-  coverage?: ReadCoverage;
+  coverage: ReadCoverage;
 }
 
 /**
@@ -233,18 +238,26 @@ async function list(
   reader: GitLabReader,
   path: string,
   source: string,
-  paged: boolean,
+  { paged = true, optionalRoute = false }: { paged?: boolean; optionalRoute?: boolean } = {},
 ): Promise<Listing> {
   const items: unknown[] = [];
   for (let page = 1; page <= (paged ? MAX_PAGES : 1); page++) {
     let body: unknown[];
     try {
       body = array(await reader.get(paged ? `${path}?per_page=${PER_PAGE}&page=${page}` : path));
-    } catch {
+    } catch (error) {
+      if (
+        page === 1 &&
+        optionalRoute &&
+        error instanceof GitLabReadError &&
+        error.code === "ROUTE_NOT_FOUND"
+      )
+        return { items, coverage: { source, pages: page, complete: true } };
       return { items, coverage: { source, pages: page, complete: false, reason: "read-failed" } };
     }
     items.push(...body);
-    if (!paged || body.length < PER_PAGE) return { items };
+    if (!paged || body.length < PER_PAGE)
+      return { items, coverage: { source, pages: page, complete: true } };
   }
   let probe: unknown[];
   try {
@@ -255,8 +268,11 @@ async function list(
       coverage: { source, pages: MAX_PAGES + 1, complete: false, reason: "read-failed" },
     };
   }
-  if (!probe.length) return { items };
-  return { items, coverage: { source, pages: MAX_PAGES, complete: false, reason: "page-limit" } };
+  if (!probe.length) return { items, coverage: { source, pages: MAX_PAGES, complete: true } };
+  return {
+    items,
+    coverage: { source, pages: MAX_PAGES, complete: false, reason: "page-limit" },
+  };
 }
 
 /** `is_blocked_by` is the far end of a `blocks` link, so both ends share one native relation. */
@@ -301,17 +317,25 @@ async function readItem(
   const self: GitLabItem = { path: reported.path, kind: item.kind, iid: item.iid };
   const key = gitlabNodeKey(instance, self);
   const issue = item.kind === "issue";
-  const [links, closing, notes] = await Promise.all([
-    issue
-      ? list(reader, api(item, "/links"), "issue links", false)
-      : Promise.resolve<Listing>({ items: [] }),
+  const dependencyRoutes = issue
+    ? []
+    : ([
+        ["/blocks", "blocking merge requests", "blocking_merge_request", "is_blocked_by"],
+        ["/blockees", "blocked merge requests", "blocked_merge_request", "blocks"],
+      ] as const);
+  const [links, closing, notes, ...dependencies] = await Promise.all([
+    issue ? list(reader, api(item, "/links"), "issue links", { paged: false }) : undefined,
     list(
       reader,
       api(item, issue ? "/closed_by" : "/closes_issues"),
       issue ? "closing merge requests" : "closed issues",
-      true,
     ),
-    list(reader, api(item, "/notes"), "system notes", true),
+    list(reader, api(item, "/notes"), "system notes"),
+    ...dependencyRoutes.map(async ([path, source, field, type]) => ({
+      ...(await list(reader, api(item, path), source, { optionalRoute: true })),
+      field,
+      type,
+    })),
   ]);
   const targets = new Map<string, GitLabItem>();
   const edges = new Map<string, WorkEdge>();
@@ -321,7 +345,7 @@ async function readItem(
     targets.set(to, target);
     edges.set(`${to}\0${edge.nativeRelation}\0${edge.evidence.id}`, { to, ...edge });
   };
-  for (const value of links.items) {
+  for (const value of links?.items ?? []) {
     const link = object(value);
     const target = linked(link, instance);
     const type = text(link.link_type);
@@ -348,6 +372,28 @@ async function readItem(
         id: `closes:${gitlabReference(mr).toLowerCase()}:${gitlabReference(closed).toLowerCase()}`,
       },
     });
+  }
+  const coverage = [links?.coverage, closing.coverage, notes.coverage];
+  for (const { items, coverage: listingCoverage, field, type } of dependencies) {
+    let skipped = false;
+    for (const value of items) {
+      const dependency = record(value);
+      const payload = record(dependency?.[field]);
+      const target = payload && linked(payload, instance);
+      if (target?.kind !== "merge_request") {
+        skipped = true;
+        continue;
+      }
+      add(target, {
+        ...LINK_RELATIONS[type],
+        evidence: { kind: "relation", id: `dependency:${String(dependency?.id)}` },
+      });
+    }
+    coverage.push(
+      skipped && listingCoverage.complete
+        ? { ...listingCoverage, complete: false, reason: "invalid-page" }
+        : listingCoverage,
+    );
   }
   for (const value of notes.items) {
     const note = object(value);
@@ -386,8 +432,8 @@ async function readItem(
       depth,
       edges: [...edges.keys()].sort().map((identity) => edges.get(identity) as WorkEdge),
       externalLinks: [],
-      coverage: [links.coverage, closing.coverage, notes.coverage].filter(
-        (part): part is ReadCoverage => part !== undefined,
+      coverage: coverage.filter(
+        (part): part is ReadCoverage => part !== undefined && !part.complete,
       ),
     },
   };
@@ -486,7 +532,12 @@ export async function buildGitLabGraph(
     ...(reader.label ? { readSource: reader.label } : {}),
     seeds: [first.node.key],
     scope: {
-      relationships: ["issue links", "closing merge requests", "system note mentions"],
+      relationships: [
+        "issue links",
+        "closing merge requests",
+        "merge request dependencies",
+        "system note mentions",
+      ],
       crossProject: "one-hop",
       mentions: "system-notes-incoming",
       groupWorkItems: "listed-not-read",
@@ -503,7 +554,7 @@ export function renderGitLab(report: GitLabReport): string {
   return renderWorkMarkdown(report, {
     title: `GitLab graph · ${report.host}`,
     scope:
-      "Issue links, closing merge requests, and mentions from system notes. References into other projects are read one hop. Group-level work items are listed but not read.",
+      "Issue links, closing merge requests, merge request dependencies, and mentions from system notes. References into other projects are read one hop. Group-level work items are listed but not read.",
     status: (node) => (node.draft ? " · draft" : ""),
     footer: report.coverage.groupWorkItems.length
       ? [`Group work items: ${report.coverage.groupWorkItems.length} linked, not read.`]

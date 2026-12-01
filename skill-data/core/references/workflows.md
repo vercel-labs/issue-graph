@@ -318,10 +318,11 @@ Use `issue-graph gitlab --help` before a GitLab workflow. The command reads thro
 - `issue-graph gitlab https://gitlab.example.com/group/subgroup/project/-/issues/12 --json` reads a bounded neighborhood. A URL names the host; a `group/project#12` or `group/project!12` reference uses `--host` or the `glab` default host.
 - Issues and merge requests with the same number are separate nodes, keyed `gitlab:<host>:<path>#<iid>` and `gitlab:<host>:<path>!<iid>` with the path in lowercase.
 - Edges are issue links (`relates_to`, and `blocks` with its direction, which also covers `is_blocked_by`), merge requests that close issues, and "mentioned in" system notes. Mentions are read from the mentioned item, so an item's own outgoing references appear only when the target is read.
+- Merge request dependencies are directed `blocks` edges. GitLab returns them through `/blocks` and `/blockees`.
 - References within the seed's project recurse to `--depth`; references into other projects are read at the next depth and not expanded. Group-level work items such as epics are listed under `coverage.groupWorkItems` and not read.
 - `--open` or `--html PATH` writes the explorer and saves the model `gitlab:<host>:project:<path>`, so `query` and `dashboard` work offline. `--no-save` skips saving; without `--html` or `--open` the command writes no local files.
 
-Read coverage before making completeness claims: unreadable items, failed or page-capped link, closing, or note listings, the node cap, and unexpanded hubs make the graph partial and exit `1`. On gitlab.com without a login, links and notes are refused, so the graph is partial. An unreadable item is not absent work.
+Read coverage before making completeness claims: unreadable items, failed or page-capped relationship or note listings, skipped dependency targets, the node cap, and unexpanded hubs make the graph partial and exit `1`. If GitLab does not offer a dependency route, that route is skipped without affecting coverage. On gitlab.com without a login, links and notes are refused, so the graph is partial. An unreadable item is not absent work.
 
 ## YouTrack reads
 

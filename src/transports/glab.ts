@@ -27,11 +27,16 @@ function clean(value: string): string {
     .slice(0, 300);
 }
 
-function failure(error: ExecException, stderr: string) {
+function failure(error: ExecException, stderr: string, stdout = "") {
   if (error.code === "ENOENT")
     return new GitLabReadError("GLAB_NOT_FOUND", "glab is not installed or not on PATH");
   if (error.killed || error.signal)
     return new GitLabReadError("TIMEOUT", "glab did not finish in time");
+  if (
+    /\bHTTP 404\b/.test(stderr) &&
+    /^\{\s*"error"\s*:\s*"404 Not Found"\s*\}$/.test(stdout.trim())
+  )
+    return new GitLabReadError("ROUTE_NOT_FOUND");
   const status = stderr.match(/\(HTTP (\d{3})\)/)?.[1];
   return new GitLabReadError(
     (status && HTTP_CODES[status]) || "GLAB_FAILED",
@@ -98,7 +103,7 @@ export function glabGitLabReader(options: GlabGitLabReaderOptions = {}): GitLabR
           args,
           { encoding: "utf8", timeout, maxBuffer, killSignal: "SIGKILL" },
           (error, stdout, stderr) => {
-            if (error) return reject(failure(error, stderr));
+            if (error) return reject(failure(error, stderr, stdout));
             try {
               resolve(JSON.parse(stdout));
             } catch {

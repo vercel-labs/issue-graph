@@ -120,7 +120,7 @@ export const ISSUE_GRAPH_SCHEMA = {
       authentication:
         "the glab session from `glab auth login`, or GITLAB_TOKEN, which glab sends only to its default or configured hosts; issue-graph reads and stores no GitLab credential",
       transport:
-        "glab api --method GET [--hostname HOST] projects/:path/(issues|merge_requests)/:iid[/links|/closed_by|/closes_issues|/notes], no shell",
+        "glab api --method GET [--hostname HOST] projects/:path/issues/:iid[/links|/closed_by|/notes] or projects/:path/merge_requests/:iid[/closes_issues|/notes|/blocks|/blockees], no shell",
       required: [
         "GitLab issue, work item, or merge request URL, or a group/project#N or group/project!N reference",
       ],
@@ -131,7 +131,12 @@ export const ISSUE_GRAPH_SCHEMA = {
       maxNodes: { default: 80, minimum: 1, maximum: 1000 },
       hubThreshold: { default: 12, minimum: 1, maximum: 1000 },
       concurrency: { default: 4, minimum: 1, maximum: 16 },
-      relationships: ["issue links", "closing merge requests", "system note mentions"],
+      relationships: [
+        "issue links",
+        "closing merge requests",
+        "merge request dependencies",
+        "system note mentions",
+      ],
       identities:
         "gitlab:<host>:<lowercase project path>#<iid> for issues and !<iid> for merge requests",
       crossProject: "references into other projects are read at the next depth and not expanded",
@@ -144,11 +149,11 @@ export const ISSUE_GRAPH_SCHEMA = {
         "commits",
       ],
       failures:
-        "unreadable linked items stay as unavailable nodes with an error code; a seed that can't be read exits 1 with the code on stderr and no report; a failed or page-capped links, closing, or notes listing marks the item partial",
+        "unreadable linked items stay as unavailable nodes with an error code; a seed that can't be read exits 1 with the code on stderr and no report; failed or page-capped relationship or note listings and skipped merge request dependency targets mark the item partial; dependency routes absent on the server do not affect coverage",
       exitCodes: { completeWithinScope: 0, incompleteOrFailure: 1, usageError: 2 },
       jsonFlag: "--json emits the report on stdout; takes no path",
       description:
-        "Read a bounded GitLab neighborhood of issues and merge requests through glab with host-scoped identities, native link direction, closing merge requests, system note mentions, and explicit coverage gaps, and save it to the dashboard.",
+        "Read a bounded GitLab neighborhood of issues and merge requests through glab with host-scoped identities, native link direction, closing merge requests, merge request dependencies, system note mentions, and explicit coverage gaps, and save it to the dashboard.",
     },
     youtrack: {
       remoteMutations: false,

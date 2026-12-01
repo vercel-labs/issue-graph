@@ -45,7 +45,7 @@ function reader(routes: Record<string, unknown>, requests: string[] = []): GitLa
       const [route, query] = path.split("?");
       const value = routes[route];
       if (value === undefined) {
-        if (/\/(links|closed_by|closes_issues|notes)$/.test(route)) return [];
+        if (/\/(links|closed_by|closes_issues|notes|blocks|blockees)$/.test(route)) return [];
         throw new GitLabReadError("NOT_FOUND");
       }
       if (Array.isArray(value) && query) {
@@ -230,6 +230,133 @@ describe("buildGitLabGraph", () => {
     const markdown = renderGitLab(report);
     expect(markdown).toContain(`← closes: ${API}!1`);
     expect(markdown).toContain("Group work items: 1 linked, not read.");
+  });
+
+  test("follows merge request dependencies in both directions within project depth", async () => {
+    const seed = base(API, "merge_request", 1);
+    const blocker = base(API, "merge_request", 2);
+    const blocked = base(WEB, "merge_request", 3);
+    const requests: string[] = [];
+    const report = await buildGitLabGraph(
+      reader(
+        {
+          [seed]: item(API, "merge_request", 1),
+          [`${seed}/blocks`]: [{ id: 21, blocking_merge_request: item(API, "merge_request", 2) }],
+          [`${seed}/blockees`]: [{ id: 13, blocked_merge_request: item(WEB, "merge_request", 3) }],
+          [blocker]: item(API, "merge_request", 2),
+          [`${blocker}/blockees`]: [
+            { id: 21, blocked_merge_request: item(API, "merge_request", 1) },
+          ],
+          [`${blocker}/blocks`]: [
+            { id: 42, blocking_merge_request: item(API, "merge_request", 4) },
+          ],
+          [blocked]: item(WEB, "merge_request", 3),
+          [`${blocked}/blockees`]: [
+            { id: 35, blocked_merge_request: item(WEB, "merge_request", 5) },
+          ],
+          [base(API, "merge_request", 4)]: item(API, "merge_request", 4),
+        },
+        requests,
+      ),
+      url(API, "merge_request", 1),
+      { ...options, maxDepth: 2 },
+    );
+    const [root, incoming] = report.nodes;
+    expect(root.edges).toEqual([
+      expect.objectContaining({
+        to: key(API, "merge_request", 2),
+        relation: "blocks",
+        nativeRelation: "blocks",
+        direction: "incoming",
+      }),
+      expect.objectContaining({
+        to: key(WEB, "merge_request", 3),
+        relation: "blocks",
+        nativeRelation: "blocks",
+        direction: "outgoing",
+      }),
+    ]);
+    expect(incoming.edges[0]).toMatchObject({
+      to: root.key,
+      direction: "outgoing",
+      evidence: root.edges[0].evidence,
+    });
+    expect(report.nodes.map((node) => [node.identifier, node.depth])).toEqual([
+      [`${API}!1`, 0],
+      [`${API}!2`, 1],
+      [`${WEB}!3`, 1],
+      [`${API}!4`, 2],
+    ]);
+    expect(requests).toContain(`${seed}/blocks?per_page=100&page=1`);
+    expect(requests).toContain(`${seed}/blockees?per_page=100&page=1`);
+    expect(report.coverageComplete).toBe(true);
+  });
+
+  test("keeps readable merge request dependencies when GitLab omits or changes targets", async () => {
+    const seed = base(API, "merge_request", 1);
+    const report = await buildGitLabGraph(
+      reader({
+        [seed]: item(API, "merge_request", 1),
+        [`${seed}/blocks`]: [
+          null,
+          { id: 11 },
+          { id: 12, blocking_merge_request: null },
+          { id: 13, blocking_merge_request: { web_url: "not a URL" } },
+          {
+            id: 14,
+            blocking_merge_request: { web_url: url(API, "merge_request", 3, "other.test") },
+          },
+          { id: 21, blocking_merge_request: item(API, "merge_request", 2) },
+        ],
+        [base(API, "merge_request", 2)]: item(API, "merge_request", 2),
+      }),
+      url(API, "merge_request", 1),
+      options,
+    );
+    expect(report.coverage.partial).toEqual([key(API, "merge_request", 1)]);
+    expect(report.coverageComplete).toBe(false);
+    expect(report.nodes[0].edges.map((edge) => edge.to)).toEqual([key(API, "merge_request", 2)]);
+  });
+
+  test("keeps coverage complete when GitLab lacks the dependency routes", async () => {
+    const seed = base(API, "merge_request", 1);
+    const requests: string[] = [];
+    const report = await buildGitLabGraph(
+      reader(
+        {
+          [seed]: item(API, "merge_request", 1),
+          [`${seed}/blocks`]: new GitLabReadError("ROUTE_NOT_FOUND"),
+          [`${seed}/blockees`]: new GitLabReadError("ROUTE_NOT_FOUND"),
+        },
+        requests,
+      ),
+      url(API, "merge_request", 1),
+      options,
+    );
+    expect(requests).toContain(`${seed}/blocks?per_page=100&page=1`);
+    expect(requests).toContain(`${seed}/blockees?per_page=100&page=1`);
+    expect(report.coverageComplete).toBe(true);
+  });
+
+  test("marks failed and page-capped merge request dependency reads partial", async () => {
+    const seed = base(API, "merge_request", 1);
+    const dependency = { id: 13, blocked_merge_request: item(WEB, "merge_request", 3) };
+    const report = await buildGitLabGraph(
+      reader({
+        [seed]: item(API, "merge_request", 1),
+        [`${seed}/blocks`]: new GitLabReadError("NOT_FOUND"),
+        [`${seed}/blockees`]: Array.from({ length: 1001 }, () => dependency),
+        [base(WEB, "merge_request", 3)]: item(WEB, "merge_request", 3),
+      }),
+      url(API, "merge_request", 1),
+      options,
+    );
+    expect(report.nodes[0].coverage).toEqual([
+      { source: "blocking merge requests", pages: 1, complete: false, reason: "read-failed" },
+      { source: "blocked merge requests", pages: 10, complete: false, reason: "page-limit" },
+    ]);
+    expect(report.nodes[0].edges.map((edge) => edge.to)).toEqual([key(WEB, "merge_request", 3)]);
+    expect(report.coverageComplete).toBe(false);
   });
 
   test("takes the host from the seed's web_url when the seed is a reference", async () => {

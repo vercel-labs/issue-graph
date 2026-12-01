@@ -11,8 +11,8 @@ import { runWorkCommand, type WorkCommand, type WorkIO } from "./work-command.js
 
 export const GITLAB_USAGE = `usage: issue-graph gitlab <issue-or-mr-url|group/project#N|group/project!N> [options]
 
-Read GitLab issue links, closing merge requests, and mentions from system notes
-through the GitLab CLI (glab).
+Read GitLab issue links, closing merge requests, merge request dependencies,
+and mentions from system notes through the GitLab CLI (glab).
 
   --host HOST           GitLab host (default: the URL's host, or the authenticated host of the current Git directory, or gitlab.com)
   --depth N             same-project reference depth, 0..8 (default 1)
@@ -37,6 +37,10 @@ projects are read one hop and not expanded. Mentions come from "mentioned in"
 system notes on the item that was mentioned, so an item's own outgoing text
 references appear only when GitLab recorded them on the target. Group-level
 work items, such as epics, are listed as link targets but not read.
+Coverage is partial when a linked item can't be read, a relationship or note
+listing fails or hits the page limit, a dependency target is missing or invalid,
+the node cap is reached, or a hub is left unexpanded. An unavailable dependency
+route does not make coverage partial.
 Exit codes: 0 complete within scope, 1 partial or failed, 2 invalid usage.`;
 
 export type GitLabIO = WorkIO<GitLabReport>;
