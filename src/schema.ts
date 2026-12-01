@@ -120,7 +120,7 @@ export const ISSUE_GRAPH_SCHEMA = {
       authentication:
         "the glab session from `glab auth login`, or GITLAB_TOKEN, which glab sends only to its default or configured hosts; issue-graph reads and stores no GitLab credential",
       transport:
-        "glab api --method GET for REST and a fixed GraphQL work item hierarchy query, no shell",
+        "glab api --method GET [--hostname HOST] projects/:path/(issues|merge_requests)/:iid[/links|/closed_by|/closes_issues|/notes], and a fixed GraphQL work item hierarchy query, no shell",
       required: [
         "GitLab issue, work item, or merge request URL, or a group/project#N or group/project!N reference",
       ],

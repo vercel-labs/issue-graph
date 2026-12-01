@@ -36,9 +36,13 @@ Issues (#N) and merge requests (!N) are separate nodes. References into other
 projects are read one hop and not expanded. Mentions come from "mentioned in"
 system notes on the item that was mentioned, so an item's own outgoing text
 references appear only when GitLab recorded them on the target. Group-level
-work items, such as epics, are listed as link targets but not read. Coverage
-is partial if a hierarchy read fails or is truncated, or if GitLab reports
-a parent the account cannot read.
+work items, such as epics, are listed as link targets but not read.
+
+Hierarchy coverage is partial in these cases.
+  - A read fails or is page-capped.
+  - GitLab reports a parent the account cannot read or reports children
+    without returning any the account can read.
+  - A parent or child entry is null or has an unrecognized URL.
 Exit codes: 0 complete within scope, 1 partial or failed, 2 invalid usage.`;
 
 export type GitLabIO = WorkIO<GitLabReport>;

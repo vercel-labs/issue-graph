@@ -86,8 +86,8 @@ These conditions make coverage partial:
 
 - A linked item that can't be read. It stays in the graph as unavailable with an error code, such as `NOT_FOUND`, `UNAUTHORIZED`, or `FORBIDDEN`.
 - A list of links, closing items, notes, or hierarchy edges that fails or has more than 10 pages. A list of exactly 10 full pages is complete.
-- GitLab reports a parent the account cannot read.
-- GitLab reports that a work item has children but returns none that the account can read.
+- GitLab reports a parent the account cannot read or reports children without returning any the account can read.
+- A parent or child entry is null or has an unrecognized URL.
 - The `--max-nodes` cap or an unexpanded hub.
 
 When the first item can't be read, the command prints the error code on stderr, prints no report, and exits with `1`. Depth boundaries and group work items appear in the coverage but don't make it partial.

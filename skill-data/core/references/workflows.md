@@ -321,7 +321,7 @@ Use `issue-graph gitlab --help` before a GitLab workflow. The command reads thro
 - References within the seed's project recurse to `--depth`; references into other projects are read at the next depth and not expanded. Group-level work items such as epics are listed under `coverage.groupWorkItems` and not read.
 - `--open` or `--html PATH` writes the explorer and saves the model `gitlab:<host>:project:<path>`, so `query` and `dashboard` work offline. `--no-save` skips saving; without `--html` or `--open` the command writes no local files.
 
-Read coverage before making completeness claims: unreadable items, failed or page-capped link, closing, note, or hierarchy listings, a parent whose children are all hidden, the node cap, and unexpanded hubs make the graph partial and exit `1`. Coverage is also partial when GitLab reports a parent the account cannot read. On gitlab.com without a login, links and notes are refused, so the graph is partial. An unreadable item is not absent work.
+Read coverage before making completeness claims. The command reports partial coverage and exits `1` when an item is unreadable, a link, closing, note, or hierarchy read fails or is page-capped, the node cap is reached, or a hub is unexpanded. Hierarchy coverage is also partial if GitLab reports a parent the account cannot read, reports children without returning any the account can read, or returns a parent or child entry that is null or has an unrecognized URL. On gitlab.com without a login, links and notes are refused, so the graph is partial. An unreadable item is not absent work.
 
 ## YouTrack reads
 
