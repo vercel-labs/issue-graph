@@ -313,6 +313,9 @@ describe("buildGitLabGraph", () => {
       url(API, "merge_request", 1),
       options,
     );
+    expect(report.nodes[0].coverage).toEqual([
+      { source: "blocking merge requests", pages: 1, complete: false, reason: "read-failed" },
+    ]);
     expect(report.coverage.partial).toEqual([key(API, "merge_request", 1)]);
     expect(report.coverageComplete).toBe(false);
     expect(report.nodes[0].edges.map((edge) => edge.to)).toEqual([key(API, "merge_request", 2)]);

@@ -32,7 +32,7 @@ If a command or asset is missing, report the CLI/skill mismatch and observed err
 | Backlog verification queue | `issue-graph reconcile owner/repo` |
 | Linear issue or project relationships | `issue-graph linear <issue>`, or `issue-graph linear --project UUID` |
 | Jira issue links, parents, and subtasks | `issue-graph jira <KEY> --site SITE` |
-| GitLab issue links, closing MRs, and mentions | `issue-graph gitlab <issue-or-mr-url>` |
+| GitLab issue links, closing MRs, merge request dependencies, and mentions | `issue-graph gitlab <issue-or-mr-url>` |
 | YouTrack issue links and linked pull requests | `issue-graph youtrack <ID>`, or an issue URL |
 | Next backlog action | `issue-graph plan owner/repo` |
 | Find work one fix resolves together | `issue-graph plan owner/repo --budget 1000 --format json`, then read `sweep` |

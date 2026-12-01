@@ -137,7 +137,12 @@ function itemUrl(host: string, item: GitLabItem): string {
 export interface GitLabReader {
   /** How the data was read, recorded as the report's source. */
   label?: string;
-  /** One REST API v4 GET, such as `projects/group%2Fproject/issues/12`, returning the JSON body. */
+  /**
+   * One REST API v4 GET, such as `projects/group%2Fproject/issues/12`, returning the JSON body.
+   * Throw `new GitLabReadError("ROUTE_NOT_FOUND")` when GitLab reports that the API route
+   * does not exist. The graph treats unavailable optional dependency routes as empty
+   * and keeps coverage complete for those routes.
+   */
   get(path: string): Promise<unknown>;
 }
 
@@ -391,7 +396,7 @@ async function readItem(
     }
     coverage.push(
       skipped && listingCoverage.complete
-        ? { ...listingCoverage, complete: false, reason: "invalid-page" }
+        ? { ...listingCoverage, complete: false, reason: "read-failed" }
         : listingCoverage,
     );
   }

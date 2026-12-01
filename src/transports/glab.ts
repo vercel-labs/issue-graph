@@ -36,7 +36,7 @@ function failure(error: ExecException, stderr: string, stdout = "") {
     /^glab: HTTP 404$/m.test(stderr) &&
     /^\{\s*"error"\s*:\s*"404 Not Found"\s*\}$/.test(stdout.trim())
   )
-    return new GitLabReadError("ROUTE_NOT_FOUND");
+    return new GitLabReadError("ROUTE_NOT_FOUND", clean(stderr));
   const status = stderr.match(/\(HTTP (\d{3})\)/)?.[1];
   return new GitLabReadError(
     (status && HTTP_CODES[status]) || "GLAB_FAILED",

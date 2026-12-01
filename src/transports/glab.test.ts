@@ -99,6 +99,7 @@ describe("glabGitLabReader", () => {
     );
     await expect(glabGitLabReader({ binary: missingRoute }).get(path)).rejects.toMatchObject({
       code: "ROUTE_NOT_FOUND",
+      message: "GitLab read failed (ROUTE_NOT_FOUND): glab: HTTP 404",
     });
     await expect(glabGitLabReader({ binary: missingMergeRequest }).get(path)).rejects.toMatchObject(
       {
