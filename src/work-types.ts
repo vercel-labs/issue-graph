@@ -14,6 +14,8 @@ export interface WorkEdge extends CrawlEdge {
   relation: "blocks" | "duplicate_of" | "related" | "parent_of" | "provider_specific";
   direction: "outgoing" | "incoming" | "undirected";
   nativeRelation: string;
+  /** The target's human identifier, when the provider reports one with the reference. */
+  toIdentifier?: string;
   evidence: RelationshipEvidence;
 }
 
