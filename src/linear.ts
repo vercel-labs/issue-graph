@@ -157,9 +157,11 @@ function normalize(
       const outgoing = connection === "relations";
       if ((outgoing ? from.id : to.id) !== current.id)
         throw new LinearReadError("UNRELATED_RELATION");
+      const target = outgoing ? to : from;
       const type = text(relation.type);
       edges.push({
-        to: linearNodeKey(authority, outgoing ? to.id : from.id),
+        to: linearNodeKey(authority, target.id),
+        toIdentifier: target.identifier,
         relation: relationType(type),
         direction:
           type === "related" || type === "similar"
@@ -179,6 +181,7 @@ function normalize(
     const related = ref(value, authority);
     edges.push({
       to: linearNodeKey(authority, related.id),
+      toIdentifier: related.identifier,
       relation: "parent_of",
       direction,
       nativeRelation: "parent",
@@ -649,7 +652,9 @@ export function renderLinear(report: LinearReport): string {
     `Explicit relationships and hierarchy. ${report.scope.archived === "excluded" ? "Archived issues are excluded." : "Archived issues are included; archived relations and attachments are excluded."} ${report.scope.externalLinks === "github-resolved" ? "GitHub issue and pull request attachments are read one hop; other attachment URLs are reported without fetching." : "Attachment URLs are reported without fetching their targets."} Text mentions are not collected.`,
     "",
   ];
-  const labels = new Map(report.nodes.map((node) => [node.key, node.identifier]));
+  const labels = new Map(
+    report.nodes.filter((node) => node.fetched).map((node) => [node.key, node.identifier]),
+  );
   const linked = new Map(
     report.nodes.map((node) => [
       node.key,
@@ -670,8 +675,10 @@ export function renderLinear(report: LinearReport): string {
         edge.direction === "incoming" ? "←" : edge.direction === "undirected" ? "↔" : "→";
       const work =
         edge.relation === "blocks" && edge.direction === "incoming" ? linked.get(edge.to) : [];
+      const fetched = labels.has(edge.to);
+      const label = labels.get(edge.to) ?? edge.toIdentifier ?? edge.to;
       lines.push(
-        `- ${arrow} ${markdown(edge.nativeRelation)}: ${markdown(labels.get(edge.to) ?? edge.to)}${work?.length ? ` · ${markdown(work.join("; "))}` : ""}`,
+        `- ${arrow} ${markdown(edge.nativeRelation)}: ${markdown(label)}${fetched ? "" : " · not fetched"}${work?.length ? ` · ${markdown(work.join("; "))}` : ""}`,
       );
     }
     for (const link of node.externalLinks)
