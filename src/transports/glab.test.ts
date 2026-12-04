@@ -2,6 +2,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, test } from "vitest";
+import { buildGitLabGraph } from "../gitlab.js";
 import { glabGitLabReader } from "./glab.js";
 
 const dir = mkdtempSync(join(tmpdir(), "issue-graph-glab-"));
@@ -247,6 +248,30 @@ test("reads a GraphQL 429 from the HTTP status line", async () => {
   await expect(
     reader.getIssues?.([{ kind: "issue", path: "acme/api", iid: 1 }]),
   ).rejects.toMatchObject({ code: "RATE_LIMITED" });
+});
+
+test("treats a bare REST HTTP 429 as a rate limit even when stdout carries errors", async () => {
+  const log = join(dir, "rest-429-calls.txt");
+  const binary = stub(
+    "glab-rest-throttle",
+    `echo call >> '${log}'
+    printf '%s\\n' '{"errors":[{"message":"Throttled"}]}'
+    echo 'glab: HTTP 429' >&2
+    exit 1`,
+  );
+  const reader = glabGitLabReader({ binary, host: "gitlab.example.com" });
+  await expect(reader.get("projects/acme%2Fapi/issues/1")).rejects.toMatchObject({
+    code: "RATE_LIMITED",
+  });
+  const report = await buildGitLabGraph(
+    reader,
+    ["1", "2"].map((iid) => `https://gitlab.example.com/acme/api/-/issues/${iid}`),
+    { maxDepth: 0, maxNodes: 8, hubThreshold: 4, concurrency: 2 },
+  );
+  expect(report.coverage.failed).toEqual(report.seeds);
+  expect(report.nodes.every((node) => node.error === "RATE_LIMITED")).toBe(true);
+  // One direct read, then one GraphQL batch; every later read was refused without a request.
+  expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(2);
 });
 
 test("reads one work item hierarchy page through GraphQL", async () => {

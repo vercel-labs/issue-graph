@@ -28,6 +28,11 @@ function clean(value: string): string {
     .slice(0, 300);
 }
 
+/** The HTTP status glab prints for a failed call, either as `(HTTP 429)` or as `glab: HTTP 429`. */
+function httpStatus(stderr: string): string | undefined {
+  return stderr.match(/\(HTTP (\d{3})\)/)?.[1] ?? stderr.match(/^glab: HTTP (\d{3})\b/m)?.[1];
+}
+
 function failure(error: ExecException, stderr: string) {
   if (error.code === "ENOENT")
     return new GitLabReadError("GLAB_NOT_FOUND", "glab is not installed or not on PATH");
@@ -37,8 +42,7 @@ function failure(error: ExecException, stderr: string) {
   if (/^glab: HTTP 404$/m.test(stderr))
     return new GitLabReadError("ROUTE_NOT_FOUND", clean(stderr));
   // glab prints "message (HTTP 404)" for a JSON error body and a bare "glab: HTTP 429" line otherwise.
-  const status =
-    stderr.match(/\(HTTP (\d{3})\)/)?.[1] ?? stderr.match(/^glab: HTTP (\d{3})\b/m)?.[1];
+  const status = httpStatus(stderr);
   return new GitLabReadError(
     (status && HTTP_CODES[status]) || "GLAB_FAILED",
     clean(stderr) || clean(error.message),
@@ -96,8 +100,9 @@ export function glabGitLabReader(options: GlabGitLabReaderOptions = {}): GitLabR
   /**
    * Runs one `glab api` call. With `input`, the body goes to stdin and stdout may start with the
    * `--include` HTTP status line, so a GraphQL 429 is visible even when stderr has no status.
+   * `graphql` allows an errors envelope as the answer, but only after any HTTP status failure.
    */
-  async function run(args: string[], input?: string): Promise<unknown> {
+  async function run(args: string[], input?: string, graphql = false): Promise<unknown> {
     supported ??= checkVersion();
     await supported;
     return new Promise((resolve, reject) => {
@@ -119,10 +124,16 @@ export function glabGitLabReader(options: GlabGitLabReaderOptions = {}): GitLabR
             payload = JSON.parse(body);
             parsed = true;
           } catch {}
-          // A GraphQL response carries its errors as data even when glab exits nonzero.
-          if (parsed && Array.isArray((payload as { errors?: unknown })?.errors))
+          // A process or HTTP status failure outranks the body: a REST error body can carry an
+          // `errors` array, and only a GraphQL response may report errors that way.
+          const failed = error ? failure(error, stderr) : undefined;
+          if (
+            failed &&
+            (!graphql || httpStatus(stderr) !== undefined || failed.code !== "GLAB_FAILED")
+          )
+            return reject(failed);
+          if (graphql && parsed && Array.isArray((payload as { errors?: unknown })?.errors))
             return resolve(payload);
-          const failed = error && failure(error, stderr);
           if (failed) return reject(failed);
           if (!parsed)
             return reject(new GitLabReadError("INVALID_PAYLOAD", "glab did not print JSON"));
@@ -150,6 +161,7 @@ export function glabGitLabReader(options: GlabGitLabReaderOptions = {}): GitLabR
         "-",
       ],
       JSON.stringify({ query }),
+      true,
     );
 
   return {
@@ -173,6 +185,7 @@ export function glabGitLabReader(options: GlabGitLabReaderOptions = {}): GitLabR
           "-",
         ],
         JSON.stringify({ query, variables }),
+        true,
       );
       return parseIssueBatch(payload, items);
     },

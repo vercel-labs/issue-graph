@@ -354,7 +354,8 @@ async function readHierarchy(
         else skippedTarget = true;
       }
       if (widget.children == null) {
-        if (widget.hasChildren === true || page > 1) return incomplete(page, "read-failed");
+        if (widget.hasChildren === true || skippedTarget || page > 1)
+          return incomplete(page, "read-failed");
         return { edges };
       }
       const children = object(widget.children);
@@ -437,6 +438,18 @@ function graphQLListing(items: unknown[], source: string): Listing {
   return { items, coverage: { source, transport: "graphql", pages: 1, complete: true } };
 }
 
+/** Drops repeats by `web_url`, so a partial GraphQL page and its REST retry do not list one twice. */
+function uniqueByUrl(items: unknown[]): unknown[] {
+  const seen = new Set<string>();
+  return items.filter((value) => {
+    const url = record(value)?.web_url;
+    if (typeof url !== "string") return true;
+    if (seen.has(url)) return false;
+    seen.add(url);
+    return true;
+  });
+}
+
 /**
  * Reads one item and its edges. `host` is the instance host; for the seed it may be unknown, and
  * the item's `web_url` names it. `cached` carries the item, links, and closing merge requests when
@@ -461,10 +474,25 @@ async function readItem(
       : list(reader, api(item, "/links"), "issue links", { paged: false })
     : undefined;
   const closingSource = issue ? "closing merge requests" : "closed issues";
+  const cachedClosing = cached?.closing;
   const closing =
-    cached?.closing !== undefined && cached.closingIncomplete === undefined
-      ? graphQLListing(cached.closing, closingSource)
-      : list(reader, api(item, issue ? "/closed_by" : "/closes_issues"), closingSource);
+    cachedClosing === undefined
+      ? list(reader, api(item, issue ? "/closed_by" : "/closes_issues"), closingSource)
+      : cached?.closingIncomplete === undefined
+        ? graphQLListing(cachedClosing, closingSource)
+        : list(reader, api(item, issue ? "/closed_by" : "/closes_issues"), closingSource).then(
+            (fallback) =>
+              fallback.coverage.complete
+                ? fallback
+                : {
+                    items: uniqueByUrl([...cachedClosing, ...fallback.items]),
+                    coverage: {
+                      ...fallback.coverage,
+                      complete: false,
+                      reason: fallback.coverage.reason ?? "read-failed",
+                    },
+                  },
+          );
   const hierarchy = issue
     ? readHierarchy(reader, self, instance)
     : Promise.resolve({ edges: [] as HierarchyEdge[], coverage: undefined });
@@ -625,17 +653,27 @@ function unavailable(host: string, item: GitLabItem, depth: number, error: unkno
 
 /**
  * Stops reading after the first rate limit: every later read fails as RATE_LIMITED without a
- * request, since GitLab counts blocked requests against the limit too.
+ * request, since GitLab counts blocked requests against the limit too. Requests also hold one of
+ * `concurrency` slots, so nested parallel reads cannot exceed the limit, and a queued read checks
+ * the rate limit inside its slot instead of firing after a 429.
  */
-function stopOnRateLimit(reader: GitLabReader): GitLabReader {
+function stopOnRateLimit(reader: GitLabReader, concurrency: number): GitLabReader {
   let limited = false;
+  let active = 0;
+  const waiting: Array<() => void> = [];
   async function read<T>(request: () => Promise<T>): Promise<T> {
-    if (limited) throw new GitLabReadError("RATE_LIMITED");
+    if (active >= concurrency) await new Promise<void>((resolve) => waiting.push(resolve));
+    else active++;
     try {
+      if (limited) throw new GitLabReadError("RATE_LIMITED");
       return await request();
     } catch (error) {
       if (error instanceof GitLabReadError && error.code === "RATE_LIMITED") limited = true;
       throw error;
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
     }
   }
   const getIssues = reader.getIssues?.bind(reader);
@@ -789,7 +827,7 @@ export async function buildGitLabGraph(
     typeof seed === "string" ? [seed] : seed,
     options.host,
   );
-  const reader = stopOnRateLimit(source);
+  const reader = stopOnRateLimit(source, limits.concurrency);
   const batches = issueBatches(reader, limits.concurrency);
   await batches.prepare(items.slice(0, limits.maxNodes));
   const discovered: SeedHost = requested

@@ -346,6 +346,33 @@ function hierarchyPage(
   return { data: { project: { workItems: { nodes: [{ widgets: [widget] }] } } } };
 }
 
+describe("GitLab request concurrency", () => {
+  test("caps simultaneous API requests at the concurrency limit across seeds", async () => {
+    let active = 0;
+    let peak = 0;
+    const source: GitLabReader = {
+      label: "fixture",
+      async get(path) {
+        active++;
+        peak = Math.max(peak, active);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        active--;
+        const route = path.split("?")[0];
+        const match = route.match(/^projects\/(.+)\/merge_requests\/(\d+)$/);
+        return match ? item(decodeURIComponent(match[1]), "merge_request", Number(match[2])) : [];
+      },
+    };
+    const report = await buildGitLabGraph(
+      source,
+      [1, 2, 3, 4].map((iid) => url(API, "merge_request", iid)),
+      { ...options, maxDepth: 0, concurrency: 4 },
+    );
+    expect(report.nodes).toHaveLength(4);
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(4);
+  });
+});
+
 describe("GitLab rate limits", () => {
   test("sends no reads after the first rate limit and marks the unread items failed", async () => {
     const requests: string[] = [];
@@ -591,6 +618,50 @@ describe("GitLab multi-seed and batched reads", () => {
     expect(requests.some((request) => request.includes("/closed_by?"))).toBe(true);
     expect(report.coverageComplete).toBe(true);
   });
+
+  test("keeps a partial GraphQL closing list when the REST fallback fails", async () => {
+    const mergeRequest = item(API, "merge_request", 3);
+    const source: GitLabReader = {
+      ...reader({
+        [`${base(API, "issue", 1)}/closed_by`]: new GitLabReadError("NOT_FOUND"),
+        [base(API, "merge_request", 3)]: mergeRequest,
+      }),
+      async getIssues(items) {
+        return {
+          supported: true,
+          issues: new Map(
+            items.map(({ path, iid }) => [
+              `${path}#${iid}`,
+              {
+                body: item(path, "issue", iid),
+                links: [],
+                closing: [mergeRequest],
+                closingIncomplete: "page-limit" as const,
+              },
+            ]),
+          ),
+        };
+      },
+    };
+    const report = await buildGitLabGraph(source, url(API, "issue", 1), options);
+    const seed = report.nodes.find((node) => node.key === key(API, "issue", 1));
+    expect(seed?.edges).toContainEqual(
+      expect.objectContaining({
+        to: key(API, "merge_request", 3),
+        nativeRelation: "closes",
+        direction: "incoming",
+      }),
+    );
+    expect(seed?.coverage).toContainEqual({
+      source: "closing merge requests",
+      transport: "rest",
+      pages: 1,
+      complete: false,
+      reason: "read-failed",
+    });
+    expect(report.coverage.partial).toEqual([key(API, "issue", 1)]);
+    expect(report.coverageComplete).toBe(false);
+  });
 });
 
 describe("GitLab work item hierarchy", () => {
@@ -705,6 +776,46 @@ describe("GitLab work item hierarchy", () => {
       complete: false,
       reason: "read-failed",
     });
+  });
+
+  test("reports partial coverage for a hidden parent with a null children field", async () => {
+    const source: GitLabReader = {
+      ...reader({ [base(API, "issue", 1)]: item(API, "issue", 1) }),
+      async getHierarchy() {
+        return {
+          data: {
+            project: {
+              workItems: {
+                nodes: [
+                  {
+                    widgets: [
+                      {
+                        __typename: "WorkItemWidgetHierarchy",
+                        hasParent: true,
+                        parent: null,
+                        hasChildren: false,
+                        children: null,
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        };
+      },
+    };
+    const report = await buildGitLabGraph(source, url(API, "issue", 1), options);
+    expect(report.nodes[0].edges).toEqual([]);
+    expect(report.nodes[0].coverage).toContainEqual({
+      source: "work item hierarchy",
+      transport: "graphql",
+      pages: 1,
+      complete: false,
+      reason: "read-failed",
+    });
+    expect(report.coverage.partial).toEqual([key(API, "issue", 1)]);
+    expect(report.coverageComplete).toBe(false);
   });
 
   test.each([
