@@ -182,6 +182,29 @@ if (args[0] === "version") {
   console.log("glab 1.126.0 (fixture)");
   process.exit(0);
 }
+if (args[1] === "--method" && args[2] === "POST") {
+  const { query } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+  if (query.includes("IssueGraphHierarchy")) {
+    console.log(JSON.stringify({ data: { project: { workItems: { nodes: [{ widgets: [] }] } } } }));
+    process.exit(0);
+  }
+  console.log(JSON.stringify({ data: { batch0: { nodes: [{
+    id: "gid://gitlab/WorkItem/1",
+    reference: "eng/platform/api#1",
+    title: "GitLab fixture issue",
+    state: "OPEN",
+    webUrl: "https://gitlab.fixture.test/eng/platform/api/-/work_items/1",
+    updatedAt: "2026-01-01T00:00:00Z",
+    features: {
+      development: { closingMergeRequests: {
+        nodes: [{ mergeRequest: { webUrl: "https://gitlab.fixture.test/eng/platform/api/-/merge_requests/1" } }],
+        pageInfo: { hasNextPage: false },
+      } },
+      linkedItems: { linkedItems: { nodes: [], pageInfo: { hasNextPage: false } } },
+    },
+  }] } } }));
+  process.exit(0);
+}
 assert.deepEqual(args.slice(0, 5), ["api", "--method", "GET", "--hostname", "gitlab.fixture.test"]);
 const path = args[5];
 const root = "projects/eng%2Fplatform%2Fapi/";

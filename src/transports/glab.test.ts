@@ -74,6 +74,27 @@ describe("glabGitLabReader", () => {
     await expect(
       glabGitLabReader({ binary: notFound }).get("projects/acme%2Fapi/issues/1"),
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const limited = stub(
+      "glab-429",
+      `printf 'glab: HTTP 429\\nglab: rate limited, retry after 30s\\n' >&2\nexit 1`,
+    );
+    await expect(
+      glabGitLabReader({ binary: limited }).get("projects/acme%2Fapi/issues/1"),
+    ).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    const proxied = stub(
+      "glab-proxied",
+      `echo 'glab: upstream returned HTTP 429' >&2\necho 'glab: 404 Project Not Found (HTTP 404)' >&2\nexit 1`,
+    );
+    await expect(
+      glabGitLabReader({ binary: proxied }).get("projects/acme%2Fapi/issues/1"),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const route = stub(
+      "glab-route",
+      `echo '{"error":"404 Not Found"}'\necho 'glab: HTTP 404' >&2\nexit 1`,
+    );
+    await expect(
+      glabGitLabReader({ binary: route }).get("projects/acme%2Fapi/merge_requests/1/blocks"),
+    ).rejects.toMatchObject({ code: "ROUTE_NOT_FOUND" });
     const unauthorized = stub("glab-401", `echo 'glab: 401 Unauthorized (HTTP 401)' >&2\nexit 1`);
     await expect(
       glabGitLabReader({ binary: unauthorized }).get("projects/acme%2Fapi/issues/1/links"),
@@ -112,4 +133,134 @@ describe("glabGitLabReader", () => {
     );
     expect(await glabGitLabReader({ binary: newer }).get(read)).toEqual({});
   });
+});
+
+test("batches work items through one aliased GraphQL request", async () => {
+  const log = join(dir, "graphql-input.json");
+  const args = join(dir, "graphql-args.txt");
+  const payload = {
+    data: {
+      batch0: {
+        nodes: [
+          {
+            id: "gid://gitlab/WorkItem/1",
+            reference: "acme/api#1",
+            title: "Issue 1",
+            state: "OPEN",
+            webUrl: "https://gitlab.example.com/acme/api/-/work_items/1",
+            updatedAt: "2026-01-01T00:00:00Z",
+            features: {
+              development: {
+                closingMergeRequests: {
+                  nodes: [
+                    {
+                      mergeRequest: {
+                        webUrl: "https://gitlab.example.com/acme/api/-/merge_requests/2",
+                      },
+                    },
+                  ],
+                  pageInfo: { hasNextPage: false },
+                },
+              },
+              linkedItems: {
+                linkedItems: {
+                  nodes: [
+                    {
+                      linkId: "gid://gitlab/IssueLink/7",
+                      linkType: "RELATES_TO",
+                      workItem: { webUrl: "https://gitlab.example.com/acme/api/-/work_items/3" },
+                    },
+                  ],
+                  pageInfo: { hasNextPage: false },
+                },
+              },
+            },
+          },
+        ],
+      },
+    },
+  };
+  const payloadPath = join(dir, "graphql-payload.json");
+  writeFileSync(payloadPath, JSON.stringify(payload));
+  const binary = stub(
+    "glab-graphql",
+    `cat > '${log}'
+    for a in "$@"; do printf '%s\\n' "$a"; done > '${args}'
+    cat '${payloadPath}'`,
+  );
+  const reader = glabGitLabReader({ binary, host: "gitlab.example.com" });
+  const items = [{ kind: "issue" as const, path: "acme/api", iid: 1 }];
+  const result = await reader.getIssues?.(items);
+  expect(result?.supported).toBe(true);
+  expect(result?.issues.get("acme/api#1")).toMatchObject({
+    body: { id: "1", title: "Issue 1", state: "opened" },
+    links: [
+      {
+        web_url: "https://gitlab.example.com/acme/api/-/work_items/3",
+        link_type: "RELATES_TO",
+        issue_link_id: "7",
+      },
+    ],
+    closing: [{ web_url: "https://gitlab.example.com/acme/api/-/merge_requests/2" }],
+  });
+  expect(readFileSync(args, "utf8").trim().split("\n")).toEqual([
+    "api",
+    "--method",
+    "POST",
+    "--hostname",
+    "gitlab.example.com",
+    "graphql",
+    "--include",
+    "--header",
+    "Content-Type: application/json",
+    "--input",
+    "-",
+  ]);
+  const sent = JSON.parse(readFileSync(log, "utf8"));
+  expect(sent.query).toContain("workItemsByReference");
+  expect(sent.variables).toMatchObject({ scope0: "acme/api", refs0: ["acme/api#1"] });
+});
+
+test("treats a GraphQL schema error as an unsupported instance", async () => {
+  const binary = stub(
+    "glab-graphql-unsupported",
+    `cat >/dev/null
+    printf '%s\\n' '{"errors":[{"message":"Field workItemsByReference does not exist"}]}'
+    exit 1`,
+  );
+  const reader = glabGitLabReader({ binary });
+  await expect(reader.getIssues?.([{ kind: "issue", path: "acme/api", iid: 1 }])).resolves.toEqual({
+    supported: false,
+    issues: new Map(),
+  });
+});
+
+test("reads a GraphQL 429 from the HTTP status line", async () => {
+  const binary = stub(
+    "glab-graphql-throttle",
+    `cat >/dev/null
+    printf 'HTTP/2.0 429 Too Many Requests\\nContent-Type: application/json\\r\\n\\r\\n{"errors":[{"message":"Rate limit exceeded"}]}'
+    echo 'glab: Rate limit exceeded' >&2
+    exit 1`,
+  );
+  const reader = glabGitLabReader({ binary });
+  await expect(
+    reader.getIssues?.([{ kind: "issue", path: "acme/api", iid: 1 }]),
+  ).rejects.toMatchObject({ code: "RATE_LIMITED" });
+});
+
+test("reads one work item hierarchy page through GraphQL", async () => {
+  const log = join(dir, "hierarchy-input.txt");
+  const binary = stub(
+    "glab-hierarchy",
+    `cat > '${log}'
+    printf '%s\\n' '{"data":{"project":{"workItems":{"nodes":[{"widgets":[]}]}}}}'`,
+  );
+  const reader = glabGitLabReader({ binary });
+  await reader.getHierarchy?.("acme/api", 1, "cursor-1");
+  const sent = JSON.parse(readFileSync(log, "utf8"));
+  expect(sent.query).toContain('project(fullPath: "acme/api")');
+  expect(sent.query).toContain('workItems(iid: "1", first: 1)');
+  expect(sent.query).toContain('children(first: 100, after: "cursor-1")');
+  expect(sent.query).toContain("WorkItemWidgetHierarchy");
 });
