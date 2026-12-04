@@ -54,13 +54,13 @@ import { glabGitLabReader } from "issue-graph/transport/glab";
 
 const report = await buildGitLabGraph(
   glabGitLabReader({ host: "gitlab.example.com" }),
-  "group/project#123",
+  ["group/project#123", "group/other-project!45"],
   { host: "gitlab.example.com", maxDepth: 1, maxNodes: 80, hubThreshold: 12 },
 );
 console.log(renderGitLab(report));
 ```
 
-Pass the same `host` to the reader and the options, or omit both to use the authenticated host of the current Git directory, or gitlab.com. A reader you write yourself implements `get(path)`, which receives a REST API v4 path such as `projects/group%2Fproject/issues/123/links` and returns the parsed JSON body. See [GitLab](/docs/gitlab) for what the graph includes.
+Pass the same `host` to the reader and the options, or omit both to use the authenticated host of the current Git directory, or gitlab.com. Pass one seed or several on one host. A reader you write yourself implements `get(path)`, which receives a REST API v4 path such as `projects/group%2Fproject/issues/123/links` and returns the parsed JSON body. It may also implement `getIssues(items)` for batched work item reads and `getHierarchy(path, iid, after)` for the hierarchy widget; without them the graph reads issues over REST and leaves hierarchy out. See [GitLab](/docs/gitlab) for what the graph includes.
 
 ## Read YouTrack through the REST API
 

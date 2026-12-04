@@ -500,6 +500,11 @@ test("gitlab runs glab from PATH with GET reads and reports system note mentions
   try {
     const script = `#!/bin/sh
 if [ "$1" = version ]; then echo 'glab 1.126.0 (abc1234)'; exit 0; fi
+if [ "$1" = api ] && [ "$3" = POST ]; then
+  cat >/dev/null
+  echo '{"data":{"project":{"workItems":{"nodes":[{"widgets":[]}]}}}}'
+  exit 0
+fi
 for last; do :; done
 case "$last" in
   projects/acme%2Fplatform%2Fapi/issues/1) echo '{"id":1,"iid":1,"title":"Root","state":"opened","web_url":"https://gitlab.example.com/acme/platform/api/-/issues/1"}' ;;

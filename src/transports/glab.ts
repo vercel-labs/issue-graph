@@ -1,5 +1,6 @@
 import { type ExecException, execFile } from "node:child_process";
 import { GitLabReadError, type GitLabReader, parseGitLabHost } from "../gitlab.js";
+import { hierarchyQuery, issueBatchQuery, parseIssueBatch } from "./glab-graphql.js";
 
 export interface GlabGitLabReaderOptions {
   /** GitLab host; a port is dropped, since glab configures it per host. Omit for the authenticated host of the current Git directory, or gitlab.com. */
@@ -27,12 +28,21 @@ function clean(value: string): string {
     .slice(0, 300);
 }
 
+/** The HTTP status glab prints for a failed call, either as `(HTTP 429)` or as `glab: HTTP 429`. */
+function httpStatus(stderr: string): string | undefined {
+  return stderr.match(/\(HTTP (\d{3})\)/)?.[1] ?? stderr.match(/^glab: HTTP (\d{3})\b/m)?.[1];
+}
+
 function failure(error: ExecException, stderr: string) {
   if (error.code === "ENOENT")
     return new GitLabReadError("GLAB_NOT_FOUND", "glab is not installed or not on PATH");
   if (error.killed || error.signal)
     return new GitLabReadError("TIMEOUT", "glab did not finish in time");
-  const status = stderr.match(/\(HTTP (\d{3})\)/)?.[1];
+  // A route an instance does not offer answers with a bare `glab: HTTP 404` and no message.
+  if (/^glab: HTTP 404$/m.test(stderr))
+    return new GitLabReadError("ROUTE_NOT_FOUND", clean(stderr));
+  // glab prints "message (HTTP 404)" for a JSON error body and a bare "glab: HTTP 429" line otherwise.
+  const status = httpStatus(stderr);
   return new GitLabReadError(
     (status && HTTP_CODES[status]) || "GLAB_FAILED",
     clean(stderr) || clean(error.message),
@@ -48,7 +58,7 @@ function parseVersion(output: string): [number, number] | undefined {
 }
 
 /**
- * Reads GitLab REST resources by running `glab api --method GET` without a shell.
+ * Reads GitLab REST resources and batched GraphQL queries through glab without a shell.
  * glab holds the credentials, including `GITLAB_TOKEN`; this reader never sees a token.
  */
 export function glabGitLabReader(options: GlabGitLabReaderOptions = {}): GitLabReader {
@@ -83,30 +93,104 @@ export function glabGitLabReader(options: GlabGitLabReaderOptions = {}): GitLabR
         },
       );
     });
+  // glab takes a bare hostname; its host configuration supplies a nondefault API port.
+  const hostname = host?.replace(/:\d+$/, "");
+  const hostArgs = hostname ? ["--hostname", hostname] : [];
+
+  /**
+   * Runs one `glab api` call. With `input`, the body goes to stdin and stdout may start with the
+   * `--include` HTTP status line, so a GraphQL 429 is visible even when stderr has no status.
+   * `graphql` allows an errors envelope as the answer, but only after any HTTP status failure.
+   */
+  async function run(args: string[], input?: string, graphql = false): Promise<unknown> {
+    supported ??= checkVersion();
+    await supported;
+    return new Promise((resolve, reject) => {
+      const child = execFile(
+        binary,
+        ["api", ...args],
+        { encoding: "utf8", timeout, maxBuffer, killSignal: "SIGKILL" },
+        (error, stdout, stderr) => {
+          const status = stdout.match(/^HTTP\/[\d.]+ (\d{3})\b/)?.[1];
+          const mapped = status ? HTTP_CODES[status] : undefined;
+          if (mapped) return reject(new GitLabReadError(mapped, clean(stderr) || `HTTP ${status}`));
+          if (status?.startsWith("5"))
+            return reject(new GitLabReadError("SERVER_ERROR", `HTTP ${status}`));
+          const separator = status ? /\r?\n\r?\n/.exec(stdout) : undefined;
+          const body = separator ? stdout.slice(separator.index + separator[0].length) : stdout;
+          let payload: unknown;
+          let parsed = false;
+          try {
+            payload = JSON.parse(body);
+            parsed = true;
+          } catch {}
+          // A process or HTTP status failure outranks the body: a REST error body can carry an
+          // `errors` array, and only a GraphQL response may report errors that way.
+          const failed = error ? failure(error, stderr) : undefined;
+          if (
+            failed &&
+            (!graphql || httpStatus(stderr) !== undefined || failed.code !== "GLAB_FAILED")
+          )
+            return reject(failed);
+          if (graphql && parsed && Array.isArray((payload as { errors?: unknown })?.errors))
+            return resolve(payload);
+          if (failed) return reject(failed);
+          if (!parsed)
+            return reject(new GitLabReadError("INVALID_PAYLOAD", "glab did not print JSON"));
+          resolve(payload);
+        },
+      );
+      if (input) {
+        child.stdin?.on("error", () => {});
+        child.stdin?.end(input);
+      }
+    });
+  }
+
+  const graphql = (query: string) =>
+    run(
+      [
+        "--method",
+        "POST",
+        ...hostArgs,
+        "graphql",
+        "--include",
+        "--header",
+        "Content-Type: application/json",
+        "--input",
+        "-",
+      ],
+      JSON.stringify({ query }),
+      true,
+    );
+
   return {
     label: "glab",
     async get(path) {
       if (!READ_PATH.test(path)) throw new GitLabReadError("INVALID_PATH");
-      supported ??= checkVersion();
-      await supported;
-      // glab takes a bare hostname; its host configuration supplies a nondefault API port.
-      const hostname = host?.replace(/:\d+$/, "");
-      const args = ["api", "--method", "GET", ...(hostname ? ["--hostname", hostname] : []), path];
-      return new Promise((resolve, reject) => {
-        execFile(
-          binary,
-          args,
-          { encoding: "utf8", timeout, maxBuffer, killSignal: "SIGKILL" },
-          (error, stdout, stderr) => {
-            if (error) return reject(failure(error, stderr));
-            try {
-              resolve(JSON.parse(stdout));
-            } catch {
-              reject(new GitLabReadError("INVALID_PAYLOAD", "glab did not print JSON"));
-            }
-          },
-        );
-      });
+      return run(["--method", "GET", ...hostArgs, path]);
+    },
+    async getIssues(items) {
+      const { query, variables } = issueBatchQuery(items);
+      const payload = await run(
+        [
+          "--method",
+          "POST",
+          ...hostArgs,
+          "graphql",
+          "--include",
+          "--header",
+          "Content-Type: application/json",
+          "--input",
+          "-",
+        ],
+        JSON.stringify({ query, variables }),
+        true,
+      );
+      return parseIssueBatch(payload, items);
+    },
+    async getHierarchy(path, iid, after) {
+      return graphql(hierarchyQuery(path, iid, after));
     },
   };
 }

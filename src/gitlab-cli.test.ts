@@ -39,7 +39,8 @@ test("help and invalid arguments never start glab", async () => {
   expect((await invoke(["--help"], fixture(hosts))).stdout).toContain("glab api --method GET");
   for (const args of [
     [],
-    ["acme/api#1", "acme/api#2"],
+    [URL, "https://other.example.org/acme/api/-/issues/2"],
+    ["acme/api#1", "--concurrency", "17"],
     ["acme/api#1", "--host", "--json"],
     ["acme/api#1", "--depth", "9"],
     ["acme/api#1", "--write"],
@@ -68,6 +69,38 @@ test("a reference without --host leaves the host to glab", async () => {
   expect(result.code).toBe(0);
   expect(hosts).toEqual([undefined]);
   expect(result.stdout).toContain("# GitLab graph · gitlab.example.com");
+});
+
+test("accepts several seeds on one host and reads each once", async () => {
+  const hosts: Array<string | undefined> = [];
+  const two = (host?: string) => {
+    hosts.push(host);
+    return {
+      label: "glab",
+      async get(path: string) {
+        const match = path.match(/^projects\/acme%2Fplatform%2Fapi\/issues\/([12])$/);
+        if (match)
+          return {
+            id: Number(match[1]),
+            iid: Number(match[1]),
+            title: `Issue ${match[1]}`,
+            state: "opened",
+            web_url: `https://gitlab.example.com/acme/platform/api/-/work_items/${match[1]}`,
+          };
+        if (path.startsWith("projects/acme%2Fplatform%2Fapi/issues/")) return [];
+        throw new GitLabReadError("NOT_FOUND");
+      },
+    };
+  };
+  const result = await invoke(["acme/platform/api#1", "acme/platform/api#2", "--json"], two);
+  expect(result.code).toBe(0);
+  expect(hosts).toEqual([undefined]);
+  const report = JSON.parse(result.stdout);
+  expect(report.seeds).toHaveLength(2);
+  expect(report.nodes.map((node: { identifier: string }) => node.identifier)).toEqual([
+    "acme/platform/api#1",
+    "acme/platform/api#2",
+  ]);
 });
 
 test("an unreadable seed exits 1 with the code on stderr", async () => {
