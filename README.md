@@ -55,7 +55,7 @@ For Jira, sign in to the [Atlassian Teamwork Graph CLI](https://github.com/atlas
 issue-graph jira ABC-123 --site your-site --open
 ```
 
-For GitLab, sign in with the [GitLab CLI](https://gitlab.com/gitlab-org/cli) through `glab auth login`, then read the neighborhood of an issue or merge request on gitlab.com or a self-managed host:
+For GitLab, sign in with the [GitLab CLI](https://gitlab.com/gitlab-org/cli) through `glab auth login`, then read the neighborhood of one or more issues or merge requests on gitlab.com or a self-managed host:
 
 ```bash
 issue-graph gitlab https://gitlab.example.com/group/project/-/issues/123 --open
