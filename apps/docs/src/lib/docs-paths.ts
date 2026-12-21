@@ -5,6 +5,8 @@ export const docsSlugs = [
   "dashboard",
   "linear",
   "jira",
+  "gitlab",
+  "youtrack",
   "status",
   "backlog",
   "classify",

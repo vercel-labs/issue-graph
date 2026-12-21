@@ -7,6 +7,12 @@ import {
   type LinearReader,
 } from "./linear-queries.js";
 import type { GraphCrawlOptions } from "./types.js";
+import {
+  hasUnreadEdges,
+  validateWorkLimits,
+  type WorkCoverage,
+  workCoverage,
+} from "./work-report.js";
 import type {
   OpenItemCount,
   ReadCoverage,
@@ -73,13 +79,7 @@ export interface LinearReport {
   };
   limits: Omit<LinearGraphOptions, "workspace" | "generatedAt">;
   coverageComplete: boolean;
-  coverage: {
-    failed: string[];
-    partial: string[];
-    cappedOut: string[];
-    hubs: string[];
-    depthBoundaries: string[];
-  };
+  coverage: WorkCoverage;
   nodes: WorkNode[];
   components: string[][];
 }
@@ -157,9 +157,11 @@ function normalize(
       const outgoing = connection === "relations";
       if ((outgoing ? from.id : to.id) !== current.id)
         throw new LinearReadError("UNRELATED_RELATION");
+      const target = outgoing ? to : from;
       const type = text(relation.type);
       edges.push({
-        to: linearNodeKey(authority, outgoing ? to.id : from.id),
+        to: linearNodeKey(authority, target.id),
+        toIdentifier: target.identifier,
         relation: relationType(type),
         direction:
           type === "related" || type === "similar"
@@ -179,6 +181,7 @@ function normalize(
     const related = ref(value, authority);
     edges.push({
       to: linearNodeKey(authority, related.id),
+      toIdentifier: related.identifier,
       relation: "parent_of",
       direction,
       nativeRelation: "parent",
@@ -430,18 +433,11 @@ export async function buildLinearGraph(
       }
     },
   );
-  const values = [...nodes.values()];
-  const coverage = {
-    failed: values.filter((node) => !node.fetched).map((node) => node.key),
-    partial: values
-      .filter((node) => node.coverage.some((part) => !part.complete))
-      .map((node) => node.key),
-    cappedOut: [...cappedOut].sort(),
-    hubs: values.filter((node) => node.hub).map((node) => node.key),
-    depthBoundaries: values
-      .filter((node) => node.depth === limits.maxDepth && node.edges.some((e) => !nodes.has(e.to)))
-      .map((node) => node.key),
-  };
+  const { coverage, coverageComplete } = workCoverage(
+    nodes,
+    cappedOut,
+    (node) => node.depth === limits.maxDepth && hasUnreadEdges(node, nodes),
+  );
   return {
     schemaVersion: 1,
     source: "linear",
@@ -461,28 +457,15 @@ export async function buildLinearGraph(
       archived: "issues-included-links-excluded",
     },
     limits,
-    coverageComplete:
-      !coverage.failed.length &&
-      !coverage.partial.length &&
-      !coverage.cappedOut.length &&
-      !coverage.hubs.length,
+    coverageComplete,
     coverage,
-    nodes: values,
+    nodes: [...nodes.values()],
     components: components(nodes),
   };
 }
 
 function validateOptions(options: LinearGraphOptions): void {
-  for (const [name, value, minimum, maximum] of [
-    ["maxDepth", options.maxDepth, 0, 8],
-    ["maxNodes", options.maxNodes, 1, 1000],
-    ["hubThreshold", options.hubThreshold, 1, 1000],
-    ["concurrency", options.concurrency ?? 4, 1, 32],
-    ["maxPages", options.maxPages, 1, 100],
-  ] as const) {
-    if (!Number.isInteger(value) || value < minimum || value > maximum)
-      throw new RangeError(`${name} must be an integer from ${minimum} to ${maximum}`);
-  }
+  validateWorkLimits(options, 32, [["maxPages", options.maxPages, 1, 100]]);
   if (options.workspace && !WORKSPACE.test(options.workspace))
     throw new Error("Invalid Linear workspace");
 }
@@ -669,7 +652,9 @@ export function renderLinear(report: LinearReport): string {
     `Explicit relationships and hierarchy. ${report.scope.archived === "excluded" ? "Archived issues are excluded." : "Archived issues are included; archived relations and attachments are excluded."} ${report.scope.externalLinks === "github-resolved" ? "GitHub issue and pull request attachments are read one hop; other attachment URLs are reported without fetching." : "Attachment URLs are reported without fetching their targets."} Text mentions are not collected.`,
     "",
   ];
-  const labels = new Map(report.nodes.map((node) => [node.key, node.identifier]));
+  const labels = new Map(
+    report.nodes.filter((node) => node.fetched).map((node) => [node.key, node.identifier]),
+  );
   const linked = new Map(
     report.nodes.map((node) => [
       node.key,
@@ -690,8 +675,10 @@ export function renderLinear(report: LinearReport): string {
         edge.direction === "incoming" ? "←" : edge.direction === "undirected" ? "↔" : "→";
       const work =
         edge.relation === "blocks" && edge.direction === "incoming" ? linked.get(edge.to) : [];
+      const fetched = labels.has(edge.to);
+      const label = labels.get(edge.to) ?? edge.toIdentifier ?? edge.to;
       lines.push(
-        `- ${arrow} ${markdown(edge.nativeRelation)}: ${markdown(labels.get(edge.to) ?? edge.to)}${work?.length ? ` · ${markdown(work.join("; "))}` : ""}`,
+        `- ${arrow} ${markdown(edge.nativeRelation)}: ${markdown(label)}${fetched ? "" : " · not fetched"}${work?.length ? ` · ${markdown(work.join("; "))}` : ""}`,
       );
     }
     for (const link of node.externalLinks)

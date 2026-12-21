@@ -1,6 +1,6 @@
 {
   "name": "issue-graph",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "publishConfig": {
     "access": "public"
   },
@@ -30,6 +30,14 @@
     "./transport/twg": {
       "types": "./dist/transports/twg.d.ts",
       "import": "./dist/transports/twg.js"
+    },
+    "./transport/glab": {
+      "types": "./dist/transports/glab.d.ts",
+      "import": "./dist/transports/glab.js"
+    },
+    "./transport/youtrack": {
+      "types": "./dist/transports/youtrack.d.ts",
+      "import": "./dist/transports/youtrack.js"
     }
   },
   "main": "./dist/index.js",
@@ -91,7 +99,7 @@
     "@types/node": "^26.1.1",
     "tsx": "4.23.13",
     "typescript": "^5.9.3",
-    "vite": "7.3.6",
+    "vite": "7.3.7",
     "vitest": "4.1.11",
     "yaml": "2.9.1"
   }

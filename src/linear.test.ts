@@ -89,6 +89,7 @@ describe("Linear relations", () => {
       expect(report.nodes[0].edges).toEqual([
         {
           to: key(2),
+          toIdentifier: "ENG-2",
           relation: normalized,
           direction: symmetric ? "undirected" : outgoing ? "outgoing" : "incoming",
           nativeRelation: native,
@@ -126,6 +127,15 @@ describe("Linear relations", () => {
       [key(8), "parent_of", "outgoing"],
     ]);
     expect(node.edges[2].nativeRelation).toBe("custom");
+    expect(node.edges.map((edge) => edge.toIdentifier)).toEqual([
+      "ENG-2",
+      "ENG-3",
+      "ENG-4",
+      "ENG-5",
+      "ENG-6",
+      "ENG-7",
+      "ENG-8",
+    ]);
     expect(node.externalLinks).toEqual([
       {
         title: "Implementation",
@@ -176,6 +186,54 @@ describe("Linear relations", () => {
     const reader = fixtureReader();
     reader.issue = async () => ({ issue: root });
     await expect(buildLinearGraph(reader, "ENG-1", options)).rejects.toThrow("INVALID_PAYLOAD");
+  });
+});
+
+describe("Linear Markdown for unfetched neighbors", () => {
+  test("labels depth-boundary neighbors by identifier instead of node key", async () => {
+    const root = issue(1);
+    root.relations = page([relation(1, 2, "blocks")]);
+    root.parent = reference(3);
+    root.children = page([reference(4)]);
+    const report = await buildLinearGraph(fixtureReader([root]), "ENG-1", {
+      ...options,
+      maxDepth: 0,
+    });
+    expect(report.nodes.map((node) => node.key)).toEqual([key(1)]);
+    const markdown = renderLinear(report);
+    expect(markdown).toContain("- → blocks: ENG-2 · not fetched");
+    expect(markdown).toContain("- ← parent: ENG-3 · not fetched");
+    expect(markdown).toContain("- → parent: ENG-4 · not fetched");
+    expect(markdown).not.toContain("linear:");
+    // JSON keeps the node key as the edge identity.
+    expect(report.nodes[0].edges.map((edge) => edge.to)).toEqual([key(2), key(3), key(4)]);
+  });
+  test("labels neighbors left unread by the node cap", async () => {
+    const root = issue(1);
+    root.children = page([reference(2)]);
+    const report = await buildLinearGraph(fixtureReader([root, issue(2)]), "ENG-1", {
+      ...options,
+      maxDepth: 1,
+      maxNodes: 1,
+    });
+    expect(report.coverage.cappedOut).toEqual([key(2)]);
+    expect(renderLinear(report)).toContain("- → parent: ENG-2 · not fetched");
+  });
+  test("labels children left unexpanded on a hub", async () => {
+    const root = issue(1);
+    root.children = page([reference(2)]);
+    const hub = issue(2);
+    hub.children = page([reference(3), reference(4)]);
+    const report = await buildLinearGraph(fixtureReader([root, hub, issue(3)]), "ENG-1", {
+      ...options,
+      maxDepth: 3,
+      hubThreshold: 1,
+    });
+    expect(report.coverage.hubs).toEqual([key(2)]);
+    const markdown = renderLinear(report);
+    expect(markdown).toContain("- → parent: ENG-3 · not fetched");
+    expect(markdown).toContain("- → parent: ENG-4 · not fetched");
+    expect(markdown).not.toContain("linear:");
   });
 });
 

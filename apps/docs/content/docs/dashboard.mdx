@@ -24,10 +24,11 @@ Run `issue-graph dashboard` to browse the latest saved models with a project sel
 
 | View | Use it to |
 | --- | --- |
-| Explore | Read clusters and inspect an item with its linked context |
+| Explore | Read clusters, then open one to rank its items by impact and trace the selected item in the cluster graph |
 | Impact | Inspect relationships and affected items in the captured graph |
 | Swarm | Compare items grouped by cluster, state, kind, or all together |
 | Rank | Order open items by discussion Heat and adjust scoring weights |
+| Canvas | Lay out clusters, or stages of competing and ready work, as cards on a board you can pan and zoom |
 
 Impact and the Swarm `links` and `blast` metrics count every relationship in the graph, parent and sub-issue links included, so an epic with open sub-issues lists them as follow-ups. Heat counts inbound references only, and sub-issue links are not references.
 
@@ -99,7 +100,7 @@ A query identifies its model as `provider:scope`. A bare `owner/repo` selects Gi
 
 For another provider's normalized model, use the `provider` and `scope` fields it returns. Pass them separately to `config show` or `config set`, where `--scope` requires `--provider`. A Linear project model can use `linear:WORKSPACE_ID:project:PROJECT_ID`, which keeps projects and workspaces distinct.
 
-Read `capabilities` before you choose filters, views, or metrics. Unsupported choices fail with an error. The shared query surface can read normalized Linear or Jira models, but it doesn't collect live Linear or Jira data.
+Read `capabilities` before you choose filters, views, or metrics. Unsupported choices fail with an error. The shared query surface can read normalized Linear, Jira, GitLab, or YouTrack models, but it doesn't collect live Linear, Jira, GitLab, or YouTrack data.
 
 ## Local storage
 

@@ -7,6 +7,8 @@
     "dashboard",
     "linear",
     "jira",
+    "gitlab",
+    "youtrack",
     "status",
     "backlog",
     "classify",

@@ -73,6 +73,21 @@ test("project capture reads disconnected issues, all connections and counts inde
   expect(renderLinear(report)).toContain("project capture");
 });
 
+test("connections outside the project render their identifier and stay unfetched", async () => {
+  const reader = readerFor([projectIssue(1)]);
+  const original = reader.issue;
+  reader.issue = async (locator, pagination) => {
+    const result = (await original(locator, pagination)) as { issue: ReturnType<typeof issue> };
+    result.issue.children = page([reference(2)]);
+    return result;
+  };
+  const report = await buildLinearProject(reader, project.id, options);
+  expect(report.nodes[0].edges.map((edge) => edge.to)).toEqual([key(2)]);
+  const markdown = renderLinear(report);
+  expect(markdown).toContain("- → parent: ENG-2 · not fetched");
+  expect(markdown).not.toContain("linear:");
+});
+
 test("an empty project is a complete empty capture", async () => {
   const report = await buildLinearProject(readerFor([]), project.id, options);
   expect(report).toMatchObject({

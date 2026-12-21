@@ -549,3 +549,27 @@ Use `issue-graph jira --help` before a Jira workflow. The command runs `twg jira
 - `--open` or `--html PATH` writes the explorer and saves the model `jira:<site>:project:<KEY>`, so `query` and `dashboard` work offline like Linear runs. `--no-save` skips saving; without `--html` or `--open` the command writes no local files.
 
 Read coverage before making completeness claims: unreadable issues, `twg` warnings, unread children of an expanded epic or of an issue with no `subtasks` field, the node cap, and unexpanded hubs make the graph partial and exit `1`. An unreadable issue is not absent work.
+
+## GitLab reads
+
+Use `issue-graph gitlab --help` before a GitLab workflow. The command reads through `glab api graphql` and `glab api --method GET` with the user's `glab` credentials and never mutates GitLab. If `glab` is missing or not signed in to the host, the command fails with `GLAB_NOT_FOUND` or `UNAUTHORIZED`, or with `NOT_FOUND` for a private project; ask the user to install `glab` and run `glab auth login --hostname HOST` rather than running setup yourself. `GITLAB_TOKEN` also works, and `glab` 1.126 or later sends it only to its default and configured hosts.
+
+- `issue-graph gitlab https://gitlab.example.com/group/subgroup/project/-/issues/12 --json` reads a bounded neighborhood. A URL names the host; a `group/project#12` or `group/project!12` reference uses `--host` or the `glab` default host. Pass several seeds on one host in one run to share the crawl and read each neighbor once.
+- Issues and merge requests with the same number are separate nodes, keyed `gitlab:<host>:<path>#<iid>` and `gitlab:<host>:<path>!<iid>` with the path in lowercase.
+- Edges are issue links (`relates_to`, and `blocks` with its direction, which also covers `is_blocked_by`), merge requests that close issues, work item parents and children (`parent_of`), merge request dependencies (`blocks` from `/blocks` and `/blockees`), and "mentioned in" system notes. Mentions are read from the mentioned item, so an item's own outgoing references appear only when the target is read.
+- Issue state, links, and closing merge requests come from batched GraphQL where the instance supports `workItemsByReference`, with REST as the fallback; notes, merge request closing links, and dependencies stay REST. Coverage records `graphql` or `rest` per relation. References within a project with a seed recurse to `--depth`; references into other projects are read at the next depth and not expanded. Group-level work items such as epics are listed under `coverage.groupWorkItems` and not read.
+- `--open` or `--html PATH` writes the explorer and saves the model `gitlab:<host>:project:<path>` for one project or `gitlab:<host>:projects:<hash>` for several, so `query` and `dashboard` work offline. `--no-save` skips saving; without `--html` or `--open` the command writes no local files.
+
+Read coverage before making completeness claims: unreadable items, failed or page-capped link, closing, note, hierarchy, or dependency listings, the node cap, unexpanded hubs, and a GitLab rate limit make the graph partial and exit `1`. After the first HTTP 429 the command starts no new reads, so items it had not read show `RATE_LIMITED`; rerun once the limit resets. On gitlab.com without a login, links and notes are refused, so the graph is partial. An unreadable item is not absent work.
+
+## YouTrack reads
+
+Use `issue-graph youtrack --help` before a YouTrack workflow. The command sends `GET` requests to `<base>/api` with the user's `YOUTRACK_TOKEN` and never mutates YouTrack. If the token or `YOUTRACK_URL` is missing, or the command fails with `AUTHENTICATION` or `FORBIDDEN`, ask the user to create a permanent token and set the variables; never ask for the token in chat.
+
+- `issue-graph youtrack ABC-123 --json` reads a bounded neighborhood from `YOUTRACK_URL`. The base is `--url`, else `YOUTRACK_URL`, and must be `https` (`http` only for localhost). An issue URL such as `https://example.youtrack.cloud/issue/ABC-123` must match it and never chooses the host.
+- `Depend`, `Duplicate`, `Subtask`, and `Relates` links map to blocks, duplicate of, parent of, and related; other link types stay provider specific under their native name.
+- Links within the seed's project recurse to `--depth`; links into other projects are read at the next depth and not expanded.
+- Linked pull requests (with state) and commits are reported as remote links without fetching their targets, and issue IDs in summaries, descriptions, or comments are not collected.
+- `--open` or `--html PATH` writes the explorer and saves the model `youtrack:<host and path>:project:<SHORTNAME>`, so `query` and `dashboard` work offline. `--no-save` skips saving; without `--html` or `--open` the command writes no local files.
+
+Read coverage before making completeness claims: unreadable issues, link or pull request lists that failed or reached the page limit, the node cap, and unexpanded hubs make the graph partial and exit `1`. An unreadable issue is not absent work.
