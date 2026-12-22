@@ -9,6 +9,7 @@ export const docsSlugs = [
   "youtrack",
   "status",
   "backlog",
+  "classify",
   "agents",
   "library",
   "security",
